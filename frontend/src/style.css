@@ -1,0 +1,20 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    /* 背景与文字走 daisyUI 语义色，改主题时这里自动跟着变 */
+    @apply min-h-screen bg-base-200 text-base-content antialiased;
+  }
+
+  #app {
+    @apply min-h-screen;
+  }
+}
+

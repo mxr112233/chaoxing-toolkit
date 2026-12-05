@@ -1,0 +1,36 @@
+server:
+  port: 8080
+  servlet:
+    context-path: ""
+  # SSE 的长连接不能被容器默认超时掐断；单个 emitter 自己的超时在 JobEventHub 里设成 0（永不超时）
+  tomcat:
+    max-connections: 200
+
+spring:
+  application:
+    name: superstar-api
+  # 请求体上限：ini 里的题库配置也就几 KB，给 1 MB 足够，同时挡住明显异常的请求
+  servlet:
+    multipart:
+      max-request-size: 1MB
+      max-file-size: 1MB
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+# 本项目的自有配置。路径类的值都能用环境变量覆盖，容器部署只改环境变量不改代码
+superstar:
+  # 留空 = 按系统自动决定（Windows: %LOCALAPPDATA%\SuperStar）。
+  # 不建议指回项目目录：库里是明文密码，整个目录被"打包发人"时会一起泄露。
+  data-dir: ${SUPERSTAR_DATA_DIR:}
+  python-executable: ${SUPERSTAR_PYTHON:python}
+  # 默认值假设"从 backend/ 目录启动 java -jar"，容器里请用环境变量指到 /app/service/worker.py
+  worker-script: ${SUPERSTAR_WORKER_SCRIPT:../service/worker.py}
+  # 留空 = 让 worker.py 自己用仓库里的 vendor/upstream
+  upstream-dir: ${SUPERSTAR_UPSTREAM_DIR:}
+  global-concurrency: ${SUPERSTAR_GLOBAL_CONCURRENCY:2}
+  per-account-concurrency: ${SUPERSTAR_PER_ACCOUNT_CONCURRENCY:1}
+  log-retention-days: ${SUPERSTAR_LOG_RETENTION_DAYS:30}

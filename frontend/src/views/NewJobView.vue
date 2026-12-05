@@ -1,0 +1,303 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import BackLink from '@/components/BackLink.vue'
+import FeedbackAlert from '@/components/FeedbackAlert.vue'
+import { ApiError, accountsApi, jobsApi } from '@/api/client'
+import type { Account } from '@/api/types'
+
+/**
+ * 新建任务页。这是 PC 端最核心的交互，也是后端 /api/jobs 该收什么参数的依据。
+ *
+ * 三个区块从上到下平铺，不用分步向导——参数就这么多，能一屏看完就别让人翻页。
+ *
+ * 课程这块只剩一个手填框：后端没有"列出账号下有哪些课程"的接口（要先登录学习通，
+ * M1b 之后才做），所以不摆一个假的下拉框。宁可少一个功能，也不能让人以为选的是真课程。
+ */
+
+const router = useRouter()
+
+const accounts = ref<Account[]>([])
+const accountsLoading = ref(true)
+const accountsError = ref('')
+
+/** 选中的账号 id。用数组而不是 Set，是为了 v-for / includes 在模板里读起来更直白。 */
+const pickedAccounts = ref<number[]>([])
+const courseIdsText = ref('')
+
+const speed = ref('1.5')
+/** 手动输入，允许空字符串（清空输入框时会变成 ''），所以类型放宽后靠 chapterJobsValid 兜住 */
+const chapterJobs = ref<number | ''>(4)
+const notopenAction = ref<'retry' | 'continue'>('retry')
+
+const submitting = ref(false)
+/** 提交失败的原因。后端的 message 就是能直接显示的中文，这里只补一个机器码方便排查。 */
+const submitError = ref<{ title: string; code: string; raw: string | null } | null>(null)
+
+const CHAPTER_JOBS_MIN = 1
+/**
+ * 上限 8 来自实测踩坑：8 并发 + 2 倍速连跑，第二天平台把进度清零了。
+ * 平台对"单位时间走过多少内容"有速度判定，超过就当作弊处理。
+ * 所以并发和倍速不能各自独立地开到最大，得成对约束（D19）。
+ */
+const CHAPTER_JOBS_MAX = 8
+/** 并发超过这个值就禁止 2 倍速——两个都在高位，被判定超速的概率陡增 */
+const FAST_SPEED_LOCK_AT_JOBS = 6
+const chapterJobsValid = computed(() => {
+  const value = chapterJobs.value
+  return typeof value === 'number' && Number.isInteger(value)
+    && value >= CHAPTER_JOBS_MIN && value <= CHAPTER_JOBS_MAX
+})
+
+/** 并发超过 6 时，2 倍速这条路就关掉 */
+const speedLocked = computed(() =>
+  typeof chapterJobs.value === 'number' && chapterJobs.value > FAST_SPEED_LOCK_AT_JOBS,
+)
+
+// 用户先选了 2 倍速、又把并发往上调时，不能假装没事——直接把倍速降回来并让他看见
+watch(speedLocked, (locked) => {
+  if (locked && speed.value === '2') speed.value = '1.5'
+})
+
+/**
+ * 课程 ID 允许逗号、中文逗号、顿号、空格、换行混着粘：
+ * 用户通常是从表格或聊天记录里复制一串，指望他手动改成统一分隔符不现实。
+ */
+const courseIds = computed(() =>
+  courseIdsText.value.split(/[,，、\s]+/).map((item) => item.trim()).filter(Boolean),
+)
+
+const canSubmit = computed(() =>
+  pickedAccounts.value.length > 0 && courseIds.value.length > 0 && chapterJobsValid.value,
+)
+
+/** 手机号打码：截图或投屏时不该把完整登录名带出去。 */
+function maskUsername(username: string): string {
+  if (username.length <= 7) return username
+  return username.slice(0, 3) + '****' + username.slice(-4)
+}
+
+function toggleAccount(id: number) {
+  pickedAccounts.value = pickedAccounts.value.includes(id)
+    ? pickedAccounts.value.filter((item) => item !== id)
+    : [...pickedAccounts.value, id]
+}
+
+async function loadAccounts() {
+  accountsLoading.value = true
+  accountsError.value = ''
+  try {
+    accounts.value = await accountsApi.list()
+  } catch (error) {
+    accountsError.value = error instanceof ApiError ? error.message : String(error)
+  } finally {
+    accountsLoading.value = false
+  }
+}
+
+async function submit() {
+  if (!canSubmit.value || submitting.value) return
+  submitting.value = true
+  submitError.value = null
+  try {
+    const created = await jobsApi.create({
+      accountIds: pickedAccounts.value,
+      courseList: courseIds.value,
+      chapterJobs: typeof chapterJobs.value === 'number' ? chapterJobs.value : undefined,
+      speed: Number(speed.value),
+      notopenAction: notopenAction.value,
+    })
+    // 一个账号一条任务。直接进第一条的详情页，用户当场就能看到实时日志，
+    // 比丢回列表再自己找一遍顺手——这正是他此刻最想确认的事。
+    const first = created[0]
+    await router.push(first
+      ? { name: 'job-detail', params: { id: first.id } }
+      : { name: 'jobs' })
+  } catch (error) {
+    // 409 ACCOUNT_BUSY / ACCOUNT_DISABLED、400 SPEED_LOCKED_BY_CONCURRENCY 等都走这里，
+    // 区别只在后端给的 message，页面不再自己编一套话术
+    submitError.value = error instanceof ApiError
+      ? { title: error.message, code: error.code, raw: error.raw }
+      : { title: '提交失败：' + String(error), code: 'UNKNOWN', raw: null }
+  } finally {
+    submitting.value = false
+  }
+}
+
+onMounted(loadAccounts)
+</script>
+
+<template>
+  <div class="space-y-6">
+    <header class="space-y-1">
+      <BackLink class="mb-2" />
+      <h2 class="text-2xl font-semibold tracking-tight text-base-content">新建任务</h2>
+      <p class="text-sm text-base-content/60">选好账号和课程就能开始，参数不懂就保持默认。</p>
+    </header>
+
+    <!-- ① 账号 -->
+    <section class="rounded-2xl border border-base-300 bg-base-100 p-5">
+      <div class="flex items-baseline justify-between">
+        <h3 class="text-sm font-medium text-base-content">① 用哪些账号</h3>
+        <span class="text-xs text-base-content/40">可多选，会按顺序排队执行</span>
+      </div>
+
+      <p v-if="accountsLoading" class="mt-4 text-sm text-base-content/50">正在读取账号…</p>
+
+      <p v-else-if="accountsError" class="mt-4 rounded-xl border border-error/30 bg-error/10 px-4 py-3 text-sm text-error">
+        {{ accountsError }}
+      </p>
+
+      <p v-else-if="accounts.length === 0" class="mt-4 rounded-xl border border-dashed border-base-300 px-4 py-6 text-sm text-base-content/60">
+        还没有账号。先去
+        <RouterLink to="/accounts" class="text-primary hover:underline">账号页</RouterLink>
+        加一个学习通账号。
+      </p>
+
+      <div v-else class="mt-4 grid gap-3 sm:grid-cols-2">
+        <label
+          v-for="account in accounts"
+          :key="account.id"
+          class="flex items-center gap-3 rounded-xl border p-3 transition"
+          :class="!account.enabled
+            ? 'cursor-not-allowed border-base-300 opacity-60'
+            : pickedAccounts.includes(account.id)
+              ? 'cursor-pointer border-primary bg-primary/5'
+              : 'cursor-pointer border-base-300 hover:bg-base-200/60'"
+        >
+          <input
+            type="checkbox"
+            class="checkbox checkbox-primary checkbox-sm rounded"
+            :checked="pickedAccounts.includes(account.id)"
+            :disabled="!account.enabled"
+            @change="toggleAccount(account.id)"
+          />
+          <span class="min-w-0 flex-1">
+            <span class="block truncate text-sm font-medium text-base-content">{{ account.name }}</span>
+            <span class="block text-xs text-base-content/50">{{ maskUsername(account.username) }}</span>
+          </span>
+          <span v-if="!account.enabled" class="badge badge-ghost badge-sm">已停用</span>
+        </label>
+      </div>
+
+      <p class="mt-3 text-xs text-base-content/40">
+        同一个账号同时只跑一个任务：它已经在跑时，后端会拒绝这次的创建并把原因告诉你。
+      </p>
+    </section>
+
+    <!-- ② 课程 -->
+    <section class="rounded-2xl border border-base-300 bg-base-100 p-5">
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 class="text-sm font-medium text-base-content">② 学哪些课程</h3>
+        <span class="text-xs text-base-content/40">目前只能手填课程 ID</span>
+      </div>
+
+      <div class="mt-4 space-y-2">
+        <textarea
+          v-model="courseIdsText"
+          rows="3"
+          class="textarea textarea-bordered w-full font-mono"
+          placeholder="粘贴课程 ID，多个用逗号、空格或换行分隔，例如：&#10;268741619, 268741620"
+        />
+        <p class="text-xs text-base-content/40">
+          课程 ID 在浏览器打开课程后，地址栏 <code class="rounded bg-base-200 px-1">courseid=</code> 后面那串数字。
+        </p>
+        <p class="text-xs text-base-content/40">
+          「从账号读出课程列表」需要先登录学习通，那个能力要等 M1b；后端现在没有这个接口，
+          所以这里不摆课程下拉框，免得让人以为选中的是真实课程。
+        </p>
+        <p v-if="courseIds.length" class="text-xs text-base-content/60">
+          已识别 {{ courseIds.length }} 个：{{ courseIds.join('、') }}
+        </p>
+      </div>
+    </section>
+
+    <!-- ③ 参数 -->
+    <section class="rounded-2xl border border-base-300 bg-base-100 p-5">
+      <h3 class="text-sm font-medium text-base-content">③ 运行参数</h3>
+      <div class="mt-4 grid gap-4 sm:grid-cols-3">
+        <label class="block">
+          <span class="mb-2 block text-xs font-medium text-base-content/70">视频倍速</span>
+          <select v-model="speed" class="select select-bordered w-full">
+            <option value="1">1.0 倍（最稳）</option>
+            <option value="1.25">1.25 倍</option>
+            <option value="1.5">1.5 倍</option>
+            <option value="2" :disabled="speedLocked">2.0 倍{{ speedLocked ? '（并发过高，已禁用）' : '' }}</option>
+          </select>
+          <span v-if="speedLocked" class="mt-1 block text-xs text-warning">
+            并发超过 {{ FAST_SPEED_LOCK_AT_JOBS }} 时禁用 2 倍速
+          </span>
+        </label>
+        <label class="block">
+          <span class="mb-2 block text-xs font-medium text-base-content/70">章节并发</span>
+          <input
+            v-model.number="chapterJobs"
+            type="number"
+            :min="CHAPTER_JOBS_MIN"
+            :max="CHAPTER_JOBS_MAX"
+            step="1"
+            class="input input-bordered w-full"
+            :class="chapterJobsValid ? '' : 'input-error'"
+            placeholder="4"
+          />
+          <span v-if="chapterJobsValid" class="mt-1 block text-xs text-base-content/40">
+            1–{{ CHAPTER_JOBS_MAX }}，默认 4
+          </span>
+          <span v-else class="mt-1 block text-xs text-error">请填 1–{{ CHAPTER_JOBS_MAX }} 的整数</span>
+        </label>
+        <div>
+          <span class="mb-2 block text-xs font-medium text-base-content/70">遇到关闭的任务点</span>
+          <div class="flex gap-2">
+            <label class="flex flex-1 cursor-pointer items-center justify-center rounded-xl border px-3 py-2.5 text-xs transition" :class="notopenAction === 'retry' ? 'border-primary bg-primary/5 text-primary' : 'border-base-300 text-base-content/60'">
+              <input v-model="notopenAction" type="radio" value="retry" class="hidden" />重试
+            </label>
+            <label class="flex flex-1 cursor-pointer items-center justify-center rounded-xl border px-3 py-2.5 text-xs transition" :class="notopenAction === 'continue' ? 'border-primary bg-primary/5 text-primary' : 'border-base-300 text-base-content/60'">
+              <input v-model="notopenAction" type="radio" value="continue" class="hidden" />跳过
+            </label>
+          </div>
+        </div>
+      </div>
+      <p class="mt-3 text-xs leading-relaxed text-base-content/40">
+        「章节并发」指一个账号内部同时处理几个章节。数字越大越快，但同一时间打太多请求更容易触发平台限流。
+        <br />
+        <span class="text-warning">并发开到 8 又配 2 倍速，实测出现过第二天进度被平台清零，所以并发超过 {{ FAST_SPEED_LOCK_AT_JOBS }} 时二倍速直接禁用。</span>
+      </p>
+    </section>
+
+    <!-- 提交 -->
+    <div class="space-y-3 rounded-2xl border border-base-300 bg-base-100 p-5">
+      <FeedbackAlert
+        v-if="submitError"
+        tone="error"
+        :title="submitError.title"
+        :detail="'错误码 ' + submitError.code"
+        :raw-log="submitError.raw ?? undefined"
+        @close="submitError = null"
+      />
+
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <p class="text-sm text-base-content/60">
+          已选 <span class="font-medium text-base-content">{{ pickedAccounts.length }}</span> 个账号、
+          <span class="font-medium text-base-content">{{ courseIds.length }}</span> 门课程
+        </p>
+        <div class="flex gap-2">
+          <button type="button" class="rounded-xl border border-base-300 px-4 py-2.5 text-sm font-medium text-base-content/70 transition hover:bg-base-200" @click="router.back()">
+            取消
+          </button>
+          <button
+            type="button"
+            class="rounded-xl bg-primary px-5 py-2.5 text-sm font-medium text-primary-content transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-primary/40"
+            :disabled="!canSubmit || submitting"
+            @click="submit"
+          >
+            {{ submitting ? '正在创建…' : '开始执行' }}
+          </button>
+        </div>
+      </div>
+
+      <p class="text-xs text-base-content/40">
+        提交后直接跳到第一个账号的任务详情页——实时日志在那里，不用再自己找一遍。
+      </p>
+    </div>
+  </div>
+</template>

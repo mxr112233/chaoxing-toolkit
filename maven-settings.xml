@@ -1,0 +1,4 @@
+<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
+  <!-- 本机 ~/.m2 在沙箱外不可写，把本地仓库固定在工程内 -->
+  <localRepository>E:\超星小工具\.m2repo</localRepository>
+</settings>

@@ -1,0 +1,39 @@
+# 上游代码不入库，由 scripts/fetch-upstream.py 拉取
+vendor/
+
+# 运行时数据
+data/
+*.log
+*.sqlite
+*.sqlite3
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Java
+target/
+*.class
+
+# Node
+node_modules/
+dist/
+.vite/
+
+# 已弃用内容的归档（不进仓库）
+.archive/
+
+# 本地环境
+.env
+.env.local
+.tmp/
+.m2repo/
+.npm-cache/
+_*.js
+_*.json
+repo.zip
+upstream/
+
+# IDE
+.idea/

@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>3.3.5</version>
+    <relativePath/>
+  </parent>
+
+  <groupId>com.superstar</groupId>
+  <artifactId>superstar-api</artifactId>
+  <version>0.0.1-SNAPSHOT</version>
+  <name>superstar-api</name>
+  <description>超星小工具后端骨架</description>
+
+  <properties>
+    <java.version>21</java.version>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+
+  <dependencies>
+    <!-- Web 容器与 MVC -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-web</artifactId>
+    </dependency>
+    <!-- 健康检查与运维端点 -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-actuator</artifactId>
+    </dependency>
+    <!-- 参数校验：让 @Valid 能拒绝明显非法的请求体 -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-validation</artifactId>
+    </dependency>
+    <!-- JdbcTemplate + Hikari 连接池。不引 JPA/Hibernate：只有四张表，手写 SQL 更短也更好查 -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-jdbc</artifactId>
+    </dependency>
+    <!-- SQLite 驱动。库就是一个文件，用户不用另装数据库（D2/D5 的落库方式） -->
+    <dependency>
+      <groupId>org.xerial</groupId>
+      <artifactId>sqlite-jdbc</artifactId>
+      <version>3.47.0.0</version>
+    </dependency>
+    <!-- MyBatis：SQL 写在 Mapper 接口里（注解 + 文本块），不再手写 RowMapper（D34） -->
+    <dependency>
+      <groupId>org.mybatis.spring.boot</groupId>
+      <artifactId>mybatis-spring-boot-starter</artifactId>
+      <version>3.0.3</version>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
+      </plugin>
+    </plugins>
+    <resources>
+      <!-- 常规资源 -->
+      <resource>
+        <directory>src/main/resources</directory>
+      </resource>
+      <!-- 前端构建产物直接打进 jar 的 static/，后端顺带把界面发出去，不再需要 nginx。
+           前端没构建过时这个目录不存在，Maven 会跳过，不影响只跑后端的场景。 -->
+      <resource>
+        <directory>${project.basedir}/../frontend/dist</directory>
+        <targetPath>static</targetPath>
+      </resource>
+    </resources>
+  </build>
+</project>
