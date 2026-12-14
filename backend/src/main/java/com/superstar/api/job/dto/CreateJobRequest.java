@@ -22,7 +22,7 @@ public record CreateJobRequest(
         @NotEmpty(message = "至少要选一个账号") List<Long> accountIds,
         // 课程 id 列表。上游就是这么传的（字符串 id，不是数字），空就直接 400。
         // 目前只能手填：自动拉课程列表要先登录学习通（M1b）。
-        @NotEmpty(message = "课程不能为空") List<String> courseList,
+        List<String> courseList,
         // 同一账号内同时跑几个章节，1–8。null = 用设置页的 defaultChapterJobs（默认 4）。
         // 注意语义：这是**章节**并发，不是"同时跑几个任务"。
         Integer chapterJobs,
@@ -31,6 +31,9 @@ public record CreateJobRequest(
         Double speed,
         // 章节没开放时怎么办：retry = 重试（默认）/ continue = 跳过。
         // null = 用设置页的 defaultNotopenAction。
-        String notopenAction
+        String notopenAction,
+        String taskType,
+        List<String> homeworkLinks,
+        Boolean submitHomework
 ) {
 }

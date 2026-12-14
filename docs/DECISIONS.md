@@ -348,3 +348,24 @@
   → `UNIQUE constraint failed: job.account_id`；把任务标成 FAILED 后再插 → 成功（名额确实释放）；
   ③ 批量 [空账号 + 忙账号] → 409 且空账号名下 0 条；④ 两个空账号一次建两条 → 两条都 RUNNING（afterCommit 生效）。
 - **推翻条件**：改成支持"同账号多开"（例如上游证实多进程不会互踢）→ 删索引即可，其它不动。
+
+
+## D38 安装包改用 MSI（WiX 3.14），弃用 Inno Setup（2026-12-14）
+
+- **背景**：Inno Setup 生成的安装包在本机双击即报 `Setup was unable to create the directory ...\Temp\is-XXXX.tmp / Error 5`。实测定位：本机 `%LOCALAPPDATA%\Temp` 对子进程建目录返回拒绝访问，Inno 与 Spring Boot 都死在同一个操作上（证据见 `docs/INSTALLER-ROOT-CAUSE.md`）。换安装盘无效，因为失败发生在"选择安装路径"之前。
+- **选择**：改用 WiX 3.14 生成的 MSI。MSI 由 Windows Installer 解压 CAB 到目标目录，不经过用户 Temp，本机实测安装成功且 `%TEMP%` 零新增目录。
+- **代价**：体积 137.6 MB（MSI 用 MSZIP，压缩率不如 LZMA）；WiX 需单独装到 `D:\WiX-Toolset-3.14`（解压版，无服务、无自启动）。
+- **界面语言**：WixUIExtension 只内置 en-us。用 `-loc installer\msi\WixUI_zh_cn.wxl` 覆盖 118 条字符串，把向导改成中文；wxl 的 `Culture` 故意写 `en-us`，否则要补齐 Error0…Error1938 五百多条错误文案才能通过链接。许可协议用 ``\uN?`` 转义写进 RTF，Product 设 `Codepage="936"`。
+- **换来**：卸载/修复/升级由 Windows Installer 负责，不再自写卸载器；`msiexec` 是系统签名进程，被安全软件拦截的概率低于自编安装器。
+- **配套改动**：
+  1. 镜像瘦身 938.3 MB → 284.8 MB（删 `Lib\site-packages` 659 MB 无关包，`numpy` 迁到顶层 `site-packages`）。
+  2. 单入口 `SuperStar.exe`（C#，csc 编译）：起 java → 等健康 → 开浏览器 → 自己退出；不常驻。
+  3. 后端新增页面会话与空闲退出：前端每 10 秒心跳，关页面发 close；无会话持续 5 秒即取消未结束任务并 `SpringApplication.exit`。仅 `--superstar.exit-on-idle=true` 时生效，开发时行为不变。
+- **推翻条件**：需要中文安装界面或体积必须压到 100 MB 以下时，改用自解压 exe + 7za（LZMA2），或给 WiX 增加本地化 + 自定义解压动作。
+
+## D37 文档职责收敛与状态核对（2026-12-13）
+
+- 当前进度和验证记录统一维护在 HANDOFF.md，PLAN.md 只保留方案、协议和里程碑，README 作为入口。
+- 保留既有决策编号与历史上游侦察，旧 Docker 路线由 D28/D29 取代，旧环境问题不作为现行前置条件。
+- 本次仅修改文档，没有重新执行构建和测试。并发设置的生效说明、监听地址说明按现有源码纠正，相关实现问题留在 HANDOFF.md。
+- 如果后续实现改变，更新对应契约和交接状态，同时追加必要的决策调整记录。

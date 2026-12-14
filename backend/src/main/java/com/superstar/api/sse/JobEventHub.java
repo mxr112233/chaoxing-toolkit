@@ -65,7 +65,9 @@ public class JobEventHub {
         }
         for (SseEmitter emitter : list) {
             try {
-                emitter.send(SseEmitter.event().id(String.valueOf(seq)).data(raw));
+                // 不设置 SSE id：浏览器会把带 event id 的帧用于 Last-Event-ID，
+                // 但当前客户端按 JSON seq 去重，且只消费默认 message 事件。
+                emitter.send(SseEmitter.event().data(raw));
             } catch (IOException | IllegalStateException e) {
                 // 浏览器关页面了，这是常态，不是错误
                 remove(jobId, emitter);

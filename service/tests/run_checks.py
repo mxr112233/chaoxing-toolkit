@@ -77,6 +77,27 @@ def case_normal() -> bool:
     return ok
 
 
+def case_streamed_logs() -> bool:
+    spec = make_spec("check-stream-logs")
+    code = spawn(spec, "stream-logs").wait(timeout=30)
+    events = read_events(spec)
+    lines = [event.get("msg", "") for event in events if event["type"] == "log"]
+    expected = [f"实时输出 {index}" for index in range(1, 6)]
+    ok = code == 0 and all(line in lines for line in expected)
+    print(f"[{'PASS' if ok else 'FAIL'}] 普通 stdout/stderr 实时日志 exit={code} logs={len(lines)}")
+    return ok
+
+
+def case_stderr_progress() -> bool:
+    spec = make_spec("check-stderr-progress")
+    code = spawn(spec, "stderr-progress").wait(timeout=30)
+    events = read_events(spec)
+    progress = [event for event in events if event["type"] == "task.progress"]
+    ok = code == 0 and len(progress) >= 5 and progress[-1].get("percent") == 100
+    print(f"[{'PASS' if ok else 'FAIL'}] stderr tqdm 进度 exit={code} progress={len(progress)}")
+    return ok
+
+
 def case_no_stdin_hang() -> bool:
     spec = make_spec("check-input", options={"courseList": ["268741619"], "speed": 1, "jobs": 1, "notopenAction": "retry"})
     started = time.time()
@@ -118,9 +139,73 @@ def case_kill() -> bool:
     return has_heartbeat
 
 
+def case_homework_route() -> bool:
+    upstream = SANDBOX / "fake-homework-upstream"
+    upstream.mkdir(parents=True, exist_ok=True)
+    (upstream / "main.py").write_text("", encoding="utf8")
+    (upstream / "config_template.ini").write_text("[common]\n", encoding="utf8")
+    (upstream / "do_homework.py").write_text(
+        "import json, sys\n"
+        "def main(credentials=None, argv=None):\n"
+        "    from pathlib import Path\n"
+        "    values = argv if argv is not None else sys.argv[1:]\n"
+        "    links = Path(values[values.index('-f') + 1]).read_text(encoding='utf8').splitlines() if '-f' in values else []\n"
+        "    print(json.dumps({'links': links, 'args': values, 'submit': '--submit' in values, 'credentialsReceived': bool(credentials and credentials.get('username'))}))\n",
+        encoding="utf8",
+    )
+    options = {"taskType": "HOMEWORK", "homeworkLinks": ["https://example.test/work/1"],
+               "submitHomework": True, "courseList": []}
+    spec = make_spec("check-homework", options=options)
+    proc = subprocess.Popen(
+        [sys.executable, str(WORKER), "--spec", str(spec), "--upstream-dir", str(upstream)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+    )
+    code = proc.wait(timeout=30)
+    events = read_events(spec)
+    messages = [event.get("msg", "") for event in events if event["type"] == "log"]
+    evidence = any('"submit": true' in msg and '"credentialsReceived": true' in msg
+                   and "https://example.test/work/1" in msg for msg in messages)
+    ok = code == 0 and evidence and events[-1].get("type") == "job.finished"
+    print(f"[{'PASS' if ok else 'FAIL'}] HOMEWORK 链接、提交开关与凭证参数 exit={code}")
+    return ok
+
+
+def case_homework_auto_route() -> bool:
+    upstream = SANDBOX / "fake-homework-auto-upstream"
+    upstream.mkdir(parents=True, exist_ok=True)
+    (upstream / "main.py").write_text("", encoding="utf8")
+    (upstream / "config_template.ini").write_text("[common]\n", encoding="utf8")
+    (upstream / "do_homework.py").write_text(
+        "import json\n"
+        "def main(credentials=None, argv=None):\n"
+        "    print(json.dumps({'args': argv, 'username': credentials.get('username')}))\n",
+        encoding="utf8",
+    )
+    options = {"taskType": "HOMEWORK", "homeworkLinks": [], "submitHomework": True,
+               "courseList": ["course-a", "course-b"]}
+    spec = make_spec("check-homework-auto", options=options)
+    raw = json.loads(spec.read_text(encoding="utf8"))
+    raw["homeworkEncPath"] = str(SANDBOX / "enc" / "account" / ".homework_enc.json")
+    spec.write_text(json.dumps(raw), encoding="utf8")
+    proc = subprocess.Popen(
+        [sys.executable, str(WORKER), "--spec", str(spec), "--upstream-dir", str(upstream)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+    )
+    code = proc.wait(timeout=30)
+    messages = [event.get("msg", "") for event in read_events(spec) if event["type"] == "log"]
+    evidence = [message for message in messages if '"args": ["--all", "--course", "course-a", "--submit"]' in message]
+    evidence += [message for message in messages if '"args": ["--all", "--course", "course-b", "--submit"]' in message]
+    ok = code == 0 and len(evidence) == 2 and all('"username": "13800138000"' in msg for msg in evidence)
+    print(f"[{'PASS' if ok else 'FAIL'}] HOMEWORK 自动课程发现参数与凭证 exit={code}")
+    return ok
+
+
 def main() -> int:
     SANDBOX.mkdir(parents=True, exist_ok=True)
-    results = [case_normal(), case_no_stdin_hang(), case_kill()]
+    results = [case_normal(), case_streamed_logs(), case_stderr_progress(), case_no_stdin_hang(),
+               case_kill(), case_homework_route(), case_homework_auto_route()]
     passed = sum(1 for r in results if r)
     print(f"\n{passed}/{len(results)} 通过")
     return 0 if passed == len(results) else 1

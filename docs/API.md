@@ -1,4 +1,6 @@
-# 后端接口契约（M2 已实现）
+# 后端接口契约
+
+2026-12-13 核对。当前进度与验证记录见 HANDOFF.md。
 
 > 前端接真接口的唯一依据。字段变了先改这里，再改代码。
 > 所有接口前缀 `/api`，请求与响应都是 JSON（SSE 除外）。
@@ -64,17 +66,21 @@
 | PUT | `/api/accounts/{id}` | `{name?, username?, password?, enabled?}` | `Account` |
 | DELETE | `/api/accounts/{id}` | — | 204（**连带删掉它的任务与日志**） |
 | POST | `/api/accounts/{id}/login-check` | — | `VerifyOutcome` |
+| GET | `/api/accounts/{id}/courses` | — | `Course[]`，使用该账号保存的凭证读取 |
 
 ```ts
 interface Account { id: number; name: string; username: string; enabled: boolean; createdAt: string; lastUsedAt: string | null }
 interface VerifyOutcome { ok: boolean; verified: boolean; code: string; message: string; raw: string }
+interface Course { courseId: string; clazzId: string; cpi: string; title: string; teacher: string }
 ```
+
+课程读取会先登录上游。登录检查直接调用上游登录流程。凭证通过标准输入交给隔离 Python 进程，不进入响应或应用日志。登录失败返回 `ok=false, verified=false, code=LOGIN_FAILED`，错误消息使用固定提示，不透传上游远端文本。上游故障或 45 秒超时返回相应 `5xx` problem 响应。课程读取登录失败返回 `401 / LOGIN_FAILED`。
 
 **保存不校验密码**：`POST /api/accounts` 只写本地库，不联网、不试探登录。密码对不对由 `login-check` 单独回答。
 
 **`ok` 与 `verified` 必须分开显示**（`login-check` 的返回）：
 - `ok=true, verified=true` → 真的验证过，密码可用。
-- `ok=true, verified=false` → **没验证**（现在就是这个状态，`code=VERIFY_SKIPPED`，M1b 后才会有真校验）。这时不能说"密码可用"。
+- `ok=true, verified=false` → **没验证**，此状态用于探针未执行校验时；当前 M1b 实现会尝试真实登录。
 - `ok=false` → 验证过且失败，把 `message` 显示出来、`raw` 放进"查看原始日志"。
 
 修改时 `password` 传 `null` 或不传 = **密码不动**；传空串也按"不动"处理。
@@ -92,7 +98,10 @@ interface VerifyOutcome { ok: boolean; verified: boolean; code: string; message:
 ```ts
 interface CreateJobRequest {
   accountIds: number[]     // 一个账号一条任务
-  courseList: string[]     // 课程 id；**目前只能手填**，自动拉课程列表要等 M1b
+  taskType?: 'COURSE' | 'HOMEWORK' // 默认 COURSE
+  courseList?: string[]    // COURSE 必填，此次所选账号对应的课程 id
+  homeworkLinks?: string[] // HOMEWORK 必填，按链接逐项处理
+  submitHomework?: boolean // HOMEWORK 是否实际提交，默认 false
   chapterJobs?: number     // 1–8，默认取设置页 defaultChapterJobs（4）
   speed?: number           // 默认 1.5；chapterJobs > 6 时不能是 2
   notopenAction?: 'retry' | 'continue'   // 章节没开放时：重试 / 跳过
@@ -107,6 +116,9 @@ interface Job {
 ```
 
 - `accountName` 可能是 `null`（账号被删过），要显示成"已删除的账号"。
+- `HOMEWORK` 任务逐一访问 `homeworkLinks`。`submitHomework=false` 时预览，`true` 时调用上游提交逻辑。作业链接必须为 HTTP(S)。
+- 作业脚本使用任务私有工作目录内的链接文件及现有题库配置。凭证由 worker 作为函数参数传递，不放入命令行参数。
+- 当前接口不支持 `do_homework.py --all` 的课程作业列表发现模式。
 - `progress` 来自进度条正则，是**当前任务点的百分比**，不是整个任务的完成度。
 - 取消的落点是 `CANCELLED`（终态），不存在"取消后回到排队"。
 
@@ -177,7 +189,10 @@ interface Overview {
 ```
 - `provider` 是上游**类名**：`ServerChan` / `Qmsg` / `Bark` / `Telegram`，空串表示不推送。
 - 推送地址统一放 `url`（整条，不拆 key）；只有 Telegram 用 `tg_chat_id`。
-- 并发类改动**下次建任务**生效；`logRetentionDays` **下次启动**生效。
+- `defaultChapterJobs`、`defaultSpeed`、`defaultNotopenAction` 供下次创建任务使用。
+- `globalConcurrency` 保存后立即调整任务执行上限，范围为 1–8。缩容不会中断已运行任务，排队任务按新上限等待。
+- `perAccountConcurrency` 固定为 1，同账号活跃任务受数据库唯一索引限制为 1。
+- `logRetentionDays` 保存到设置后尚未接入启动清理。实际保留天数取启动配置 `superstar.log-retention-days`，修改启动配置后重启生效。
 
 ## 6. 系统 `/api/system`
 
@@ -188,7 +203,7 @@ interface Overview {
 浏览器拿不到本地绝对路径（D20），所以这个按钮必须由后端弹原生选择框。
 **自动化脚本不要调这个接口**：它会一直阻塞到有人点掉那个原生弹框（最长 5 分钟），
 冒烟测试里调它等于让整条流水线挂住。本项目的 `scripts/api-smoke.mjs` 故意跳过了它。
-后端跑在 Docker/NAS 上时弹的是那边的桌面——那种部署下前端应把这个按钮藏掉。
+该接口依赖后端所在机器的桌面环境，当前交付目标为本机 Windows 应用。
 
 ## 7. 怎么验（不需要真账号）
 
@@ -196,11 +211,12 @@ interface Overview {
 # 1. 打包
 cd E:\超星小工具\backend
 mvn -s E:\超星小工具\maven-settings.xml -B -DskipTests package
-# 2. 用假上游起一个实例（FAKE_MODE=normal 正常跑完；hang 用来测取消）
+# 2. 用假上游起一个实例（normal 正常跑完；hang 用来测取消；mixed 用于 --concurrency 集成验证）
 $env:FAKE_MODE='normal'
-java -jar target\superstar-api-0.0.1-SNAPSHOT.jar --server.port=18080 ^
-  --superstar.data-dir=..\.tmp\smoke --superstar.worker-script=..\service\worker.py ^
+java -jar target\superstar-api-0.0.1-SNAPSHOT.jar --server.address=127.0.0.1 --server.port=18080 `
+  --superstar.data-dir=..\.tmp\smoke --superstar.worker-script=..\service\worker.py `
   --superstar.upstream-dir=..\service\tests\fake_upstream
-# 3. 冒烟（26 项接口约定）
+# 3. 冒烟（接口约定）
 node ..\scripts\api-smoke.mjs http://127.0.0.1:18080
+# 4. normal 模式还可加 --cancel；mixed 模式加 --concurrency 验证动态扩缩容与取消
 ```

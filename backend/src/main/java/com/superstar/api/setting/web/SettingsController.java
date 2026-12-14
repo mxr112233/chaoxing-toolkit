@@ -1,6 +1,7 @@
 package com.superstar.api.setting.web;
 
 import com.superstar.api.setting.service.SettingsService;
+import com.superstar.api.job.JobQueue;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -22,9 +23,11 @@ public class SettingsController {
 
     // 设置的读写与逐项校验都在它那儿。
     private final SettingsService settings;
+    private final JobQueue queue;
 
-    public SettingsController(SettingsService settings) {
+    public SettingsController(SettingsService settings, JobQueue queue) {
         this.settings = settings;
+        this.queue = queue;
     }
 
     @GetMapping
@@ -34,7 +37,7 @@ public class SettingsController {
         body.put("dataDir", settings.dataDir());
         // 生效时机写在返回里，前端直接展示，省得用户在"改了怎么没反应"上浪费时间
         body.put("notes", Map.of(
-                "concurrency", "并发改动在下次建任务时生效",
+                "concurrency", "全局并发保存后立即生效，缩容不影响已运行任务",
                 "logRetentionDays", "日志保留天数在下次启动时生效"));
         return body;
     }
@@ -43,6 +46,7 @@ public class SettingsController {
     @PutMapping
     public Map<String, Object> update(@RequestBody Map<String, String> values) {
         settings.update(values);
+        queue.setGlobalConcurrency(settings.number("globalConcurrency", 4));
         return get();
     }
 }

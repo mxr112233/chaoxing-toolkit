@@ -18,7 +18,7 @@ import java.util.Optional;
  * 为什么不给每一项建字段：设置项会一直长（题库、通知、并发、日志……），
  * 每加一项就改表太笨；而它们的共同点只是"用户改过的东西要留住"。
  *
- * 生效时机：并发、倍速这类是**下次建任务时**生效，日志保留天数是**下次启动时**生效。
+ * 生效时机：全局并发保存后立即生效，任务默认项在下次建任务时生效，日志保留天数在下次启动时生效。
  * 界面上要写清楚，不然用户改完发现没反应会以为坏了。
  */
 @Service
@@ -28,7 +28,7 @@ public class SettingsService {
     private static final Map<String, String> DEFAULTS = new LinkedHashMap<>();
 
     static {
-        DEFAULTS.put("globalConcurrency", "2");
+        DEFAULTS.put("globalConcurrency", "4");
         DEFAULTS.put("perAccountConcurrency", "1");
         DEFAULTS.put("defaultChapterJobs", "4");
         DEFAULTS.put("defaultSpeed", "1.5");
@@ -57,6 +57,8 @@ public class SettingsService {
         jdbc.query("SELECT key, value FROM setting", rs -> {
             merged.put(rs.getString("key"), rs.getString("value"));
         });
+        // 旧版本可能保存过大于 1 的值，但当前同账号并发由数据库约束固定为 1。
+        merged.put("perAccountConcurrency", "1");
         return merged;
     }
 
@@ -113,7 +115,8 @@ public class SettingsService {
             throw ApiException.badRequest("INVALID_SETTING", key + " 的值不能为空");
         }
         switch (key) {
-            case "globalConcurrency", "perAccountConcurrency" -> requireRange(key, value, 1, 8);
+            case "globalConcurrency" -> requireRange(key, value, 1, 8);
+            case "perAccountConcurrency" -> requireRange(key, value, 1, 1);
             case "defaultChapterJobs" -> requireRange(key, value, 1, 8);
             case "logRetentionDays" -> requireRange(key, value, 1, 3650);
             case "defaultSpeed" -> {

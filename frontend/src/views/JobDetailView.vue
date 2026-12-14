@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import BackLink from '@/components/BackLink.vue'
 import { ApiError, jobsApi, subscribeJobEvents } from '@/api/client'
@@ -30,6 +30,8 @@ interface LogLine {
 interface TaskPoint {
   name: string
   percent: number
+  /** 首次发现的顺序，用于稳定排序 */
+  order: number
   /** 最后一次出现的时间，epoch 秒 */
   at: number
 }
@@ -44,8 +46,7 @@ const streamNote = ref('')
 
 const logs = ref<LogLine[]>([])
 const points = ref<TaskPoint[]>([])
-const currentTask = ref<string | null>(null)
-const progress = ref(0)
+const now = ref(Date.now())
 /** 心跳不刷日志区（15 秒一次，刷屏没用），只拿它证明"进程还活着" */
 const lastHeartbeat = ref<number | null>(null)
 
@@ -56,11 +57,13 @@ const cancelling = ref(false)
 
 let logSeq = 0
 let unsubscribe: (() => void) | null = null
-/**
- * 后端"先订阅、再回放"是为了不漏事件，代价是连接初期可能同一条事件到两次。
- * 用 worker 写的 seq 去重；补发的终态事件 seq 固定是 0，不能进这个集合，否则第二条会被吞。
- */
-const seenSeqs = new Set<number>()
+/** 后端"先订阅、再回放"会在连接初期重复一小段事件。
+ * 以最高已处理 seq 为水位，避免长期任务保存无限增长的 seq 集合。 */
+let highestSeq = 0
+let pointOrder = 0
+let resizeObserver: ResizeObserver | null = null
+let logContent: HTMLElement | null = null
+let activityTimer = 0
 
 const statusText: Record<JobStatus, string> = {
   QUEUED: '排队中',
@@ -87,9 +90,16 @@ const levelTone: Record<string, string> = {
 }
 
 const terminal = computed(() => TERMINAL_STATUS.includes(status.value))
-const donePoints = computed(() => points.value.filter((point) => point.percent >= 100).length)
-const donePercent = computed(() =>
-  points.value.length === 0 ? 0 : Math.round((donePoints.value / points.value.length) * 100),
+const configuredConcurrency = computed(() => Math.max(1, Math.min(8, job.value?.chapterJobs ?? 4)) * 5)
+const activePoints = computed(() =>
+  points.value
+    .filter((point) => point.percent < 100 && now.value / 1000 - point.at < 30)
+    .sort((a, b) => a.order - b.order)
+    .slice(0, configuredConcurrency.value),
+)
+const completedPoints = computed(() => points.value.filter((point) => point.percent >= 100).length)
+const totalPointsPercent = computed(() =>
+  points.value.length === 0 ? 0 : Math.round((completedPoints.value / points.value.length) * 100),
 )
 
 function pad(value: number): string {
@@ -113,11 +123,16 @@ function humanTime(iso: string | null): string {
   return pad(date.getMonth() + 1) + '-' + pad(date.getDate()) + ' ' + clock
 }
 
+let scrollFrame = 0
 function scrollToBottom() {
-  // 新的一行要等 Vue 渲染完 DOM 才真正撑高容器，所以滚动放进 nextTick
-  nextTick(() => {
-    const box = logBox.value
-    if (box) box.scrollTop = box.scrollHeight
+  // 合并同一帧内的多条 SSE 日志，待 Vue 更新并完成浏览器布局后再滚动。
+  if (scrollFrame) cancelAnimationFrame(scrollFrame)
+  void nextTick(() => {
+    scrollFrame = requestAnimationFrame(() => {
+      const box = logBox.value
+      if (box && !paused.value) box.scrollTop = box.scrollHeight
+      scrollFrame = 0
+    })
   })
 }
 
@@ -137,13 +152,13 @@ function upsertPoint(name: string, percent: number, at: number) {
     existing.at = at
     return
   }
-  points.value.push({ name, percent, at })
+  points.value.push({ name, percent, at, order: pointOrder++ })
 }
 
 function onEvent(event: JobEvent) {
   if (event.seq > 0) {
-    if (seenSeqs.has(event.seq)) return
-    seenSeqs.add(event.seq)
+    if (event.seq <= highestSeq) return
+    highestSeq = event.seq
   }
 
   switch (event.type) {
@@ -153,9 +168,8 @@ function onEvent(event: JobEvent) {
     case 'task.progress': {
       const name = event.name ?? '未命名任务点'
       const percent = Math.max(0, Math.min(100, event.percent ?? 0))
-      currentTask.value = name
-      progress.value = percent
       upsertPoint(name, percent, event.ts)
+      pushLog('进度', `${name} · ${percent}%${event.position && event.total ? ` · ${event.position}/${event.total}` : ''}`, 'text-info', event.ts)
       return
     }
     case 'heartbeat':
@@ -190,8 +204,6 @@ async function load() {
     const data = await jobsApi.get(jobId)
     job.value = data
     status.value = data.status
-    progress.value = data.progress
-    currentTask.value = data.currentTask
   } catch (error) {
     loadError.value = error instanceof ApiError
       ? (error.code === 'JOB_NOT_FOUND' ? '这个任务已经不在了（删账号会连带删掉它的任务与日志）。' : error.message)
@@ -235,11 +247,25 @@ function clearLogs() {
   scrollToBottom()
 }
 
+watch(logs, () => {
+  if (!paused.value) scrollToBottom()
+}, { flush: 'post' })
+
 onMounted(() => {
+  activityTimer = window.setInterval(() => { now.value = Date.now() }, 1000)
+  const box = logBox.value
+  if (box) {
+    logContent = box.querySelector('[data-log-content]')
+    resizeObserver = new ResizeObserver(() => {
+      if (!paused.value) scrollToBottom()
+    })
+    if (logContent) resizeObserver.observe(logContent)
+  }
   void load()
-  // 连上先回放历史事件；收到终态时 client.ts 会自己 close()，不会重连把历史再放一遍
+  // 连上后回放历史事件，再接收实时事件；页面卸载时关闭连接。
   unsubscribe = subscribeJobEvents(jobId, {
     onEvent,
+    onOpen: () => { streamNote.value = '' },
     onError: (message) => {
       streamNote.value = message
     },
@@ -248,6 +274,11 @@ onMounted(() => {
 
 // 不退订会漏内存：那条事件流连接还挂在 window 上，组件销毁后它继续往里塞数据
 onUnmounted(() => {
+  window.clearInterval(activityTimer)
+  resizeObserver?.disconnect()
+  resizeObserver = null
+  logContent = null
+  if (scrollFrame) cancelAnimationFrame(scrollFrame)
   unsubscribe?.()
   unsubscribe = null
 })
@@ -323,26 +354,37 @@ onUnmounted(() => {
       </details>
     </header>
 
-    <!-- 当前任务点与整体完成度 -->
+    <!-- 每个并发任务点各自显示进度，避免单条进度在不同任务点间跳动 -->
     <section class="rounded-2xl border border-base-300 bg-base-100 p-5">
       <div class="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 class="text-sm font-medium text-base-content">当前任务点</h3>
-        <p class="text-sm text-base-content/60">
-          已完成
-          <span class="font-semibold text-base-content">{{ donePoints }}</span>
-          / 共 {{ points.length }} 个任务点
-        </p>
+        <h3 class="text-sm font-medium text-base-content">并发任务进度</h3>
+        <p class="text-sm text-base-content/60">进行中 {{ activePoints.length }} 个任务点</p>
       </div>
-      <p class="mt-2 text-sm text-base-content/70">
-        当前任务：<span class="font-medium text-base-content">{{ currentTask ?? '暂无' }}</span>
-        <span class="ml-1 text-xs tabular-nums text-base-content/50">{{ progress }}%</span>
+
+      <p class="mt-1 text-xs text-base-content/40">最多显示约 {{ configuredConcurrency }} 个活跃任务点。章节并发数乘以上游每章最多 5 个任务点线程。</p>
+      <p v-if="activePoints.length === 0" class="mt-3 text-sm text-base-content/50">
+        {{ points.length === 0 ? '等待任务进度事件…' : '当前没有进行中的任务点' }}
       </p>
-      <progress class="progress progress-primary mt-3 h-2 w-full" :value="progress" max="100" />
-      <progress class="progress progress-success mt-2 h-1.5 w-full" :value="donePercent" max="100" />
-      <p class="mt-2 text-xs text-base-content/40">
-        两条进度条不一样：上面是「当前这个任务点」走到哪了（后端 progress 字段就是这个意思），
-        下面是「有多少个任务点已经到了 100%」（{{ donePercent }}%）。
-      </p>
+      <ul v-else class="mt-3 space-y-3">
+        <li v-for="point in activePoints" :key="point.name" class="space-y-1.5">
+          <div class="flex items-center justify-between gap-3 text-sm">
+            <span class="min-w-0 truncate text-base-content">{{ point.name }}</span>
+            <span class="shrink-0 text-xs tabular-nums text-base-content/60">{{ point.percent }}%</span>
+          </div>
+          <div class="h-2 w-full overflow-hidden rounded-full bg-primary/15" role="progressbar" :aria-valuenow="point.percent" aria-valuemin="0" aria-valuemax="100" :aria-label="point.name">
+            <div class="h-full rounded-full bg-primary transition-[width] duration-300" :style="{ width: point.percent + '%' }" />
+          </div>
+        </li>
+      </ul>
+      <div class="mt-5 border-t border-base-300 pt-4">
+        <div class="flex items-center justify-between gap-2 text-xs text-base-content/60">
+          <span>已发现任务点完成数（分母仅含已发现项）</span>
+          <span class="tabular-nums">{{ completedPoints }} / {{ points.length }} · {{ totalPointsPercent }}%</span>
+        </div>
+        <div class="mt-2 h-2 w-full overflow-hidden rounded-full bg-success/15" role="progressbar" :aria-valuenow="totalPointsPercent" aria-valuemin="0" aria-valuemax="100" aria-label="任务点总进度">
+          <div class="h-full rounded-full bg-success transition-[width] duration-300" :style="{ width: totalPointsPercent + '%' }" />
+        </div>
+      </div>
     </section>
 
     <!-- 任务点清单：从 task.progress 事件累积，同名更新、新名新增 -->
@@ -371,7 +413,9 @@ onUnmounted(() => {
             :class="point.percent >= 100 ? 'text-base-content/50' : 'text-base-content'"
           >{{ point.name }}</span>
           <div class="flex w-32 items-center gap-2">
-            <progress class="progress progress-primary h-2 w-20" :value="point.percent" max="100" />
+            <div class="h-2 w-20 shrink-0 overflow-hidden rounded-full bg-primary/15" role="progressbar" :aria-valuenow="point.percent" aria-valuemin="0" aria-valuemax="100" :aria-label="point.name">
+              <div class="h-full rounded-full bg-primary transition-[width] duration-300" :style="{ width: point.percent + '%' }" />
+            </div>
             <span class="text-xs tabular-nums text-base-content/40">{{ point.percent }}%</span>
           </div>
           <span class="w-20 text-right text-xs tabular-nums text-base-content/40">{{ clockOf(point.at) }}</span>
@@ -413,12 +457,14 @@ onUnmounted(() => {
         ref="logBox"
         class="mt-3 h-80 overflow-y-auto rounded-xl bg-neutral px-4 py-3 font-mono text-xs leading-relaxed"
       >
+        <div data-log-content class="min-h-full">
         <p v-if="logs.length === 0" class="text-neutral-content/40">等待日志…（刷新页面会重放历史日志）</p>
         <p v-for="line in logs" :key="line.id" class="whitespace-pre-wrap break-words">
           <span class="text-neutral-content/40">{{ line.time }}</span>
           <span class="mx-2 inline-block w-16 font-semibold" :class="line.tone">{{ line.label }}</span>
           <span class="text-neutral-content/80">{{ line.text }}</span>
         </p>
+        </div>
       </div>
     </section>
   </div>

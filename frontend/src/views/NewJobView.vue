@@ -4,15 +4,14 @@ import { useRouter } from 'vue-router'
 import BackLink from '@/components/BackLink.vue'
 import FeedbackAlert from '@/components/FeedbackAlert.vue'
 import { ApiError, accountsApi, jobsApi } from '@/api/client'
-import type { Account } from '@/api/types'
+import type { Account, Course } from '@/api/types'
 
 /**
  * 新建任务页。这是 PC 端最核心的交互，也是后端 /api/jobs 该收什么参数的依据。
  *
  * 三个区块从上到下平铺，不用分步向导——参数就这么多，能一屏看完就别让人翻页。
  *
- * 课程这块只剩一个手填框：后端没有"列出账号下有哪些课程"的接口（要先登录学习通，
- * M1b 之后才做），所以不摆一个假的下拉框。宁可少一个功能，也不能让人以为选的是真课程。
+ * 课程按账号加载和选择，提交时每个账号只会收到自己选择的课程。
  */
 
 const router = useRouter()
@@ -23,12 +22,17 @@ const accountsError = ref('')
 
 /** 选中的账号 id。用数组而不是 Set，是为了 v-for / includes 在模板里读起来更直白。 */
 const pickedAccounts = ref<number[]>([])
-const courseIdsText = ref('')
+const accountCourses = ref<Record<number, Course[]>>({})
+const selectedCourses = ref<Record<number, string[]>>({})
+const courseLoading = ref<Record<number, boolean>>({})
+const courseErrors = ref<Record<number, string>>({})
 
 const speed = ref('1.5')
 /** 手动输入，允许空字符串（清空输入框时会变成 ''），所以类型放宽后靠 chapterJobsValid 兜住 */
 const chapterJobs = ref<number | ''>(4)
 const notopenAction = ref<'retry' | 'continue'>('retry')
+const taskType = ref<'COURSE' | 'HOMEWORK'>('COURSE')
+const submitHomework = ref(true)
 
 const submitting = ref(false)
 /** 提交失败的原因。后端的 message 就是能直接显示的中文，这里只补一个机器码方便排查。 */
@@ -63,12 +67,10 @@ watch(speedLocked, (locked) => {
  * 课程 ID 允许逗号、中文逗号、顿号、空格、换行混着粘：
  * 用户通常是从表格或聊天记录里复制一串，指望他手动改成统一分隔符不现实。
  */
-const courseIds = computed(() =>
-  courseIdsText.value.split(/[,，、\s]+/).map((item) => item.trim()).filter(Boolean),
-)
-
 const canSubmit = computed(() =>
-  pickedAccounts.value.length > 0 && courseIds.value.length > 0 && chapterJobsValid.value,
+  pickedAccounts.value.length > 0
+    && pickedAccounts.value.every((id) => (selectedCourses.value[id]?.length ?? 0) > 0)
+    && (taskType.value === 'HOMEWORK' || chapterJobsValid.value),
 )
 
 /** 手机号打码：截图或投屏时不该把完整登录名带出去。 */
@@ -78,9 +80,31 @@ function maskUsername(username: string): string {
 }
 
 function toggleAccount(id: number) {
-  pickedAccounts.value = pickedAccounts.value.includes(id)
+  const wasPicked = pickedAccounts.value.includes(id)
+  pickedAccounts.value = wasPicked
     ? pickedAccounts.value.filter((item) => item !== id)
     : [...pickedAccounts.value, id]
+  if (!wasPicked && !accountCourses.value[id]) void loadCourses(id)
+}
+
+async function loadCourses(id: number) {
+  courseLoading.value[id] = true
+  delete courseErrors.value[id]
+  try {
+    accountCourses.value[id] = await accountsApi.courses(id)
+    selectedCourses.value[id] ??= []
+  } catch (error) {
+    courseErrors.value[id] = error instanceof ApiError ? error.message : String(error)
+  } finally {
+    courseLoading.value[id] = false
+  }
+}
+
+function toggleCourse(accountId: number, courseId: string) {
+  const current = selectedCourses.value[accountId] ?? []
+  selectedCourses.value[accountId] = current.includes(courseId)
+    ? current.filter((id) => id !== courseId)
+    : [...current, courseId]
 }
 
 async function loadAccounts() {
@@ -100,13 +124,29 @@ async function submit() {
   submitting.value = true
   submitError.value = null
   try {
-    const created = await jobsApi.create({
-      accountIds: pickedAccounts.value,
-      courseList: courseIds.value,
-      chapterJobs: typeof chapterJobs.value === 'number' ? chapterJobs.value : undefined,
-      speed: Number(speed.value),
-      notopenAction: notopenAction.value,
-    })
+    const created = []
+    for (const accountId of pickedAccounts.value) {
+      try {
+        created.push(...await jobsApi.create({
+          accountIds: [accountId],
+          courseList: selectedCourses.value[accountId],
+          chapterJobs: typeof chapterJobs.value === 'number' ? chapterJobs.value : undefined,
+          speed: Number(speed.value),
+          notopenAction: notopenAction.value,
+          taskType: taskType.value,
+          homeworkLinks: undefined,
+          submitHomework: taskType.value === 'HOMEWORK' ? submitHomework.value : undefined,
+        }))
+      } catch (error) {
+        if (created.length > 0) {
+          submitError.value = error instanceof ApiError
+            ? { title: `已为 ${created.length} 个账号创建任务，其余账号创建失败：${error.message}`, code: error.code, raw: error.raw }
+            : { title: `已为 ${created.length} 个账号创建任务，其余账号创建失败：${String(error)}`, code: 'UNKNOWN', raw: null }
+          return
+        }
+        throw error
+      }
+    }
     // 一个账号一条任务。直接进第一条的详情页，用户当场就能看到实时日志，
     // 比丢回列表再自己找一遍顺手——这正是他此刻最想确认的事。
     const first = created[0]
@@ -185,35 +225,52 @@ onMounted(loadAccounts)
       </p>
     </section>
 
+    <section class="rounded-2xl border border-base-300 bg-base-100 p-5">
+      <h3 class="text-sm font-medium text-base-content">任务类型</h3>
+      <div class="mt-3 flex gap-2">
+        <button type="button" class="btn btn-sm" :class="taskType === 'COURSE' ? 'btn-primary' : 'btn-ghost'" @click="taskType = 'COURSE'">课程进度</button>
+        <button type="button" class="btn btn-sm" :class="taskType === 'HOMEWORK' ? 'btn-primary' : 'btn-ghost'" @click="taskType = 'HOMEWORK'">作业处理</button>
+      </div>
+      <div v-if="taskType === 'HOMEWORK'" class="mt-4 space-y-3">
+        <label class="block">
+          <span class="mb-2 block text-xs font-medium text-base-content/70">作业范围</span>
+          <span class="text-sm text-base-content/70">自动查找所选课程中未交或待重做的作业</span>
+        </label>
+        <label class="flex cursor-pointer items-center gap-2 text-sm">
+          <input v-model="submitHomework" type="checkbox" class="checkbox checkbox-primary checkbox-sm" />
+          确认后实际提交作业
+        </label>
+        <p class="text-xs text-base-content/50">自动查找依赖该账号课程的 enc 缓存。首次使用且没有缓存时，任务日志会说明需要初始化 enc。</p>
+      </div>
+    </section>
+
     <!-- ② 课程 -->
     <section class="rounded-2xl border border-base-300 bg-base-100 p-5">
       <div class="flex flex-wrap items-baseline justify-between gap-2">
         <h3 class="text-sm font-medium text-base-content">② 学哪些课程</h3>
-        <span class="text-xs text-base-content/40">目前只能手填课程 ID</span>
+        <span class="text-xs text-base-content/40">课程列表按所选账号分别读取</span>
       </div>
-
-      <div class="mt-4 space-y-2">
-        <textarea
-          v-model="courseIdsText"
-          rows="3"
-          class="textarea textarea-bordered w-full font-mono"
-          placeholder="粘贴课程 ID，多个用逗号、空格或换行分隔，例如：&#10;268741619, 268741620"
-        />
-        <p class="text-xs text-base-content/40">
-          课程 ID 在浏览器打开课程后，地址栏 <code class="rounded bg-base-200 px-1">courseid=</code> 后面那串数字。
-        </p>
-        <p class="text-xs text-base-content/40">
-          「从账号读出课程列表」需要先登录学习通，那个能力要等 M1b；后端现在没有这个接口，
-          所以这里不摆课程下拉框，免得让人以为选中的是真实课程。
-        </p>
-        <p v-if="courseIds.length" class="text-xs text-base-content/60">
-          已识别 {{ courseIds.length }} 个：{{ courseIds.join('、') }}
-        </p>
+      <p v-if="pickedAccounts.length === 0" class="mt-4 text-sm text-base-content/50">先选择账号以读取它的课程。</p>
+      <div v-for="accountId in pickedAccounts" :key="accountId" class="mt-4 rounded-xl border border-base-300 p-4">
+        <h4 class="text-sm font-medium">{{ accounts.find((account) => account.id === accountId)?.name }}</h4>
+        <p v-if="courseLoading[accountId]" class="mt-3 text-sm text-base-content/50">正在读取课程…</p>
+        <div v-else-if="courseErrors[accountId]" class="mt-3 space-y-2">
+          <p class="text-sm text-error">{{ courseErrors[accountId] }}</p>
+          <button class="btn btn-sm" type="button" @click="loadCourses(accountId)">重试</button>
+        </div>
+        <p v-else-if="accountCourses[accountId]?.length === 0" class="mt-3 text-sm text-base-content/50">该账号没有可用课程。</p>
+        <div v-else class="mt-3 grid gap-2 sm:grid-cols-2">
+          <label v-for="course in accountCourses[accountId]" :key="course.courseId + ':' + course.clazzId" class="flex cursor-pointer items-start gap-3 rounded-lg border border-base-300 p-3">
+            <input type="checkbox" class="checkbox checkbox-primary checkbox-sm" :checked="selectedCourses[accountId]?.includes(course.courseId)" @change="toggleCourse(accountId, course.courseId)" />
+            <span class="min-w-0"><span class="block text-sm">{{ course.title }}</span><span class="block text-xs text-base-content/50">{{ course.teacher }}</span></span>
+          </label>
+        </div>
+        <p v-if="selectedCourses[accountId]?.length" class="mt-2 text-xs text-base-content/50">已选 {{ selectedCourses[accountId].length }} 门</p>
       </div>
     </section>
 
     <!-- ③ 参数 -->
-    <section class="rounded-2xl border border-base-300 bg-base-100 p-5">
+    <section v-if="taskType === 'COURSE'" class="rounded-2xl border border-base-300 bg-base-100 p-5">
       <h3 class="text-sm font-medium text-base-content">③ 运行参数</h3>
       <div class="mt-4 grid gap-4 sm:grid-cols-3">
         <label class="block">
@@ -278,7 +335,7 @@ onMounted(loadAccounts)
       <div class="flex flex-wrap items-center justify-between gap-3">
         <p class="text-sm text-base-content/60">
           已选 <span class="font-medium text-base-content">{{ pickedAccounts.length }}</span> 个账号、
-          <span class="font-medium text-base-content">{{ courseIds.length }}</span> 门课程
+          <span class="font-medium text-base-content">{{ pickedAccounts.reduce((count, id) => count + (selectedCourses[id]?.length ?? 0), 0) }}</span> 门课程
         </p>
         <div class="flex gap-2">
           <button type="button" class="rounded-xl border border-base-300 px-4 py-2.5 text-sm font-medium text-base-content/70 transition hover:bg-base-200" @click="router.back()">

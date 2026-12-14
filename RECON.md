@@ -1,4 +1,6 @@
-# SuperStar 上游侦察报告（只读）
+# SuperStar 上游侦察报告（历史快照）
+
+本文保留早期取码与分析记录，版本、文件行号和网络故障不代表当前状态。当前锁定版本见 upstream.lock，开发进度见 HANDOFF.md。
 
 > 对象：github.com/lispringing/SuperStar（main 分支，codeload 归档）
 > 取得方式：本机 git/curl 的 TLS 被系统凭据链阻断（schannel SEC_E_NO_CREDENTIALS），改走 Node https 栈取归档；GitHub API 返回 200。

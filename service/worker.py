@@ -6,12 +6,13 @@
 - 上游缺账密时走 input() → stdin 必须重定向，否则容器里永久挂起
 - 上游用 print(..., flush=True) 刷进度条到 stdout → stdout 必须转存文件，不能用来传事件
 - -c 配置文件与 -u/-p/-l 互斥（main.py:181-187）→ 一切都靠 ini
-本脚本不改上游任何一行代码。
+课程任务调用上游 main.py，作业任务调用上游 do_homework.py 的自动课程模式或链接模式。
 """
 import argparse
 import json
 import os
 import re
+import shutil
 import sys
 import threading
 import time
@@ -25,6 +26,8 @@ from ini_writer import build as build_ini
 
 # api/process.py:57 的固定格式：当前任务: {name} |####| 42%  01:20/03:10
 PROGRESS_RE = re.compile(r"当前任务:\s*(.+?)\s*\|[^|]*\|\s*(\d+)%\s+(\S+)/(\S+)")
+TQDM_PROGRESS_RE = re.compile(r"^\s*(.+?):\s*(\d+)%\|.*?\|\s*(\S+)/([^\s]+)")
+ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 HEARTBEAT_SECONDS = 15
 
 
@@ -36,40 +39,58 @@ def _redirect(stream_fd: int, target: Path, flags: int) -> None:
 
 
 class ProgressTailer(threading.Thread):
-    """跟踪 stdout.log，把进度条正则解析成事件。"""
+    """跟踪上游 stdout/stderr，将文本日志与进度统一转成事件。"""
 
-    def __init__(self, path: Path, emit, stop: threading.Event):
+    def __init__(self, paths: tuple[Path, ...], emit, stop: threading.Event):
         super().__init__(daemon=True)
-        self.path = path
+        self.paths = paths
         self.emit = emit
         self.stop = stop
+        self.offsets = {path: 0 for path in paths}
+        self.buffers = {path: "" for path in paths}
 
-    def _drain(self, offset: int, buf: str) -> tuple[int, str]:
-        if not self.path.exists():
-            return offset, buf
-        size = self.path.stat().st_size
+    def _parse_line(self, line: str) -> None:
+        line = ANSI_RE.sub("", line).strip()
+        if line:
+            self.emit("log", level="INFO", msg=line)
+        hit = PROGRESS_RE.search(line)
+        if hit:
+            name, percent, cur, total = hit.groups()
+        else:
+            hit = TQDM_PROGRESS_RE.search(line)
+            if not hit:
+                return
+            name, percent, cur, total = hit.groups()
+        self.emit("task.progress", name=name.strip(), percent=int(percent),
+                  position=cur, total=total)
+
+    def _drain(self, path: Path) -> None:
+        offset = self.offsets[path]
+        if not path.exists():
+            return
+        size = path.stat().st_size
         if size <= offset:
-            return offset, buf
-        with open(self.path, "rb") as fh:
+            return
+        with open(path, "rb") as fh:
             fh.seek(offset)
             chunk = fh.read()
-        buf += chunk.decode("utf8", "ignore")
+        buf = self.buffers[path] + chunk.decode("utf8", "ignore")
         parts = re.split(r"[\r\n]+", buf)
-        buf = parts.pop()
+        self.buffers[path] = parts.pop()
+        self.offsets[path] = size
         for line in parts:
-            hit = PROGRESS_RE.search(line)
-            if hit:
-                name, percent, cur, total = hit.groups()
-                self.emit("task.progress", name=name.strip(), percent=int(percent),
-                          position=cur, total=total)
-        return size, buf
+            self._parse_line(line)
 
     def run(self) -> None:
-        offset, buf = 0, ""
         while not self.stop.is_set():
-            offset, buf = self._drain(offset, buf)
-            time.sleep(0.5)
-        self._drain(offset, buf)
+            for path in self.paths:
+                self._drain(path)
+            time.sleep(0.25)
+        for path in self.paths:
+            self._drain(path)
+            if self.buffers[path]:
+                self._parse_line(self.buffers[path])
+                self.buffers[path] = ""
 
 
 class Heartbeat(threading.Thread):
@@ -96,8 +117,10 @@ def main() -> int:
     repo_root = Path(__file__).resolve().parent.parent
     upstream = (Path(args.upstream_dir).resolve() if args.upstream_dir
                 else repo_root / "vendor" / "upstream")
-    if not (upstream / "main.py").exists():
-        print(f"[worker] 找不到上游代码：{upstream}，先跑 scripts/fetch-upstream.py", file=sys.stderr)
+    task_type = spec.get("options", {}).get("taskType", "COURSE")
+    required_entry = "do_homework.py" if task_type == "HOMEWORK" else "main.py"
+    if not (upstream / required_entry).exists():
+        print(f"[worker] 找不到上游入口 {required_entry}：{upstream}，先跑 scripts/fetch-upstream.py", file=sys.stderr)
         return 3
 
     work = Path(spec.get("workDir") or spec_path.parent).resolve()
@@ -109,6 +132,7 @@ def main() -> int:
 
     os.chdir(work)                                             # 上游状态文件写 CWD
     _redirect(1, work / "stdout.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+    _redirect(2, work / "stderr.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND)
     _redirect(0, Path(os.devnull), os.O_RDONLY)                # 防 input() 挂起
 
     # Windows 默认用 GBK 写重定向的 stdout，事件流会读成乱码；统一钉成 UTF-8
@@ -120,7 +144,7 @@ def main() -> int:
 
     stop = threading.Event()
     events.emit("job.started", pid=os.getpid(), upstream=str(upstream), workDir=str(work))
-    ProgressTailer(work / "stdout.log", events.emit, stop).start()
+    ProgressTailer((work / "stdout.log", work / "stderr.log"), events.emit, stop).start()
     Heartbeat(events.emit, stop).start()
 
     sys.path.insert(0, str(upstream))
@@ -139,10 +163,44 @@ def main() -> int:
     started = time.time()
     status, error, tb = "success", None, None
     try:
-        import main as upstream_main
+        task_type = spec.get("options", {}).get("taskType", "COURSE")
+        if task_type == "HOMEWORK":
+            import importlib.util
+            homework_script = upstream / "do_homework.py"
+            if not homework_script.is_file():
+                raise FileNotFoundError(f"上游作业脚本不存在：{homework_script}")
+            options = spec.get("options", {})
+            homework_links = options.get("homeworkLinks", [])
+            course_ids = options.get("courseList", [])
+            module_spec = importlib.util.spec_from_file_location("upstream_do_homework", homework_script)
+            homework = importlib.util.module_from_spec(module_spec)
+            module_spec.loader.exec_module(homework)
+            shared_enc_cache = Path(spec.get("homeworkEncPath", ""))
+            local_enc_cache = work / ".homework_enc.json"
+            if shared_enc_cache and shared_enc_cache.is_file():
+                shutil.copy2(shared_enc_cache, local_enc_cache)
+            args = ["--submit"] if options.get("submitHomework", False) else []
+            try:
+                if homework_links:
+                    links_file = work / "homework-links.txt"
+                    links_file.write_text("\n".join(homework_links) + "\n", encoding="utf8")
+                    args.extend(["-f", str(links_file)])
+                    homework.main(credentials=spec.get("account", {}), argv=args)
+                else:
+                    if not course_ids:
+                        raise ValueError("作业自动模式至少需要选择一门课程")
+                    for course_id in course_ids:
+                        homework.main(credentials=spec.get("account", {}),
+                                      argv=["--all", "--course", str(course_id), *args])
+            finally:
+                if local_enc_cache.is_file() and str(spec.get("homeworkEncPath", "")).strip():
+                    shared_enc_cache.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(local_enc_cache, shared_enc_cache)
+        else:
+            import main as upstream_main
 
-        sys.argv = ["main.py", "-c", str(ini_path)]
-        upstream_main.main()
+            sys.argv = ["main.py", "-c", str(ini_path)]
+            upstream_main.main()
     except SystemExit as exc:
         code = exc.code or 0
         if code:

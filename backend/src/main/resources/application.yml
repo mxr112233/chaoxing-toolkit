@@ -31,6 +31,11 @@ superstar:
   worker-script: ${SUPERSTAR_WORKER_SCRIPT:../service/worker.py}
   # 留空 = 让 worker.py 自己用仓库里的 vendor/upstream
   upstream-dir: ${SUPERSTAR_UPSTREAM_DIR:}
-  global-concurrency: ${SUPERSTAR_GLOBAL_CONCURRENCY:2}
+  global-concurrency: ${SUPERSTAR_GLOBAL_CONCURRENCY:4}
   per-account-concurrency: ${SUPERSTAR_PER_ACCOUNT_CONCURRENCY:1}
   log-retention-days: ${SUPERSTAR_LOG_RETENTION_DAYS:30}
+  # 页面全关就退出后端。安装版启动器会带 true，开发时默认 false
+  exit-on-idle: ${SUPERSTAR_EXIT_ON_IDLE:false}
+  idle-grace-seconds: ${SUPERSTAR_IDLE_GRACE_SECONDS:5}
+  session-ttl-seconds: ${SUPERSTAR_SESSION_TTL_SECONDS:30}
+  startup-grace-seconds: ${SUPERSTAR_STARTUP_GRACE_SECONDS:180}

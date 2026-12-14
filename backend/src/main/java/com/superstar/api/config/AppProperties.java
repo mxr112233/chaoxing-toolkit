@@ -30,11 +30,22 @@ public record AppProperties(
         /** 上游代码目录。留空表示交给 worker.py 自己算（它会用仓库里的 vendor/upstream）。 */
         @DefaultValue("") String upstreamDir,
         /** 全局同时跑几个任务进程。CPU 和平台风控都不喜欢这个数太大。 */
-        @DefaultValue("2") int globalConcurrency,
+        @DefaultValue("4") int globalConcurrency,
         /** 同一个账号同时允许几个任务进程。默认 1：多开等于多登录一次，可能互踢会话。 */
         @DefaultValue("1") int perAccountConcurrency,
         /** 事件日志保留天数，启动时清理一次超期的。 */
-        @DefaultValue("30") int logRetentionDays
+        @DefaultValue("30") int logRetentionDays,
+        /**
+         * 页面全关了就退出进程。安装版启动器会带 --superstar.exit-on-idle=true；
+         * 开发时直接 java -jar 不带这个参数，进程不会自己退。
+         */
+        @DefaultValue("false") boolean exitOnIdle,
+        /** 页面全关之后等几秒再退，防止刷新页面被误判成关闭。 */
+        @DefaultValue("5") int idleGraceSeconds,
+        /** 页面心跳超过多少秒没来就算这个页面没了（浏览器崩溃/断网时靠它兜底）。 */
+        @DefaultValue("30") int sessionTtlSeconds,
+        /** 启动后多少秒内不执行退出判断（浏览器启动慢、页面还没连上时别误杀）。 */
+        @DefaultValue("180") int startupGraceSeconds
 ) {
 
     /**

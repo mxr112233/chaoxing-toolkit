@@ -3,6 +3,6 @@
   "ref": "main",
   "commit": "6f2efe6f90e2598abe14e982b9b775e22c3a0a53",
   "commitDate": "2026-11-29T23:32:12Z",
-  "archiveSha256": "65463ccd13c663bc1659df01506f7aa823ad407029d4a7d1eff393b170af734a",
+  "archiveSha256": "882843dd09d25a251f52f6051870453443326573c71f70e4d3d40a9fa02ede66",
   "note": "归档哈希取自 codeload zip/refs/heads/main；commit 变动后哈希随之变化，升级须同时更新两项"
 }

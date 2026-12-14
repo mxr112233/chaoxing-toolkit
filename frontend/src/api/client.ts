@@ -8,7 +8,7 @@
  *    而重连会重新回放整段历史日志——不关的话，一次任务结束会在页面上留下好几份重复日志。
  */
 import type {
-  Account, ProblemDetail, CreateJobRequest, DirectoryPick, Job, JobEvent, Overview, SettingsResponse, VerifyOutcome,
+  Account, Course, ProblemDetail, CreateJobRequest, DirectoryPick, Job, JobEvent, Overview, SettingsResponse, VerifyOutcome,
 } from './types'
 
 /**
@@ -25,7 +25,7 @@ declare global {
   }
 }
 
-const BASE: string =
+export const BASE: string =
   (import.meta.env.VITE_API_BASE as string | undefined)
   ?? (typeof window === 'undefined' ? undefined : window.__SUPERSTAR_API_BASE__)
   ?? ''
@@ -101,6 +101,7 @@ export const api = {
 
 export const accountsApi = {
   list: () => api.get<Account[]>('/api/accounts'),
+  courses: (id: number) => api.get<Course[]>('/api/accounts/' + id + '/courses'),
   create: (body: { name: string; username: string; password: string }) => api.post<Account>('/api/accounts', body),
   update: (id: number, body: { name?: string; username?: string; password?: string; enabled?: boolean }) =>
     api.put<Account>('/api/accounts/' + id, body),
@@ -132,13 +133,15 @@ export const settingsApi = {
  * 订阅一个任务的实时事件。返回一个"退订"函数，页面卸载时必须调它。
  *
  * - 历史事件会先回放一遍（刷新页面不至于看到空日志框）
- * - 收到 job.finished / job.failed 就主动关闭连接，杜绝自动重连造成的重复日志
+ * - 只在后端结束这条流时关闭连接，确保终态前已排队的日志完整送达
  */
 export function subscribeJobEvents(
   jobId: string,
-  handlers: { onEvent: (event: JobEvent) => void; onError?: (message: string) => void },
+  handlers: { onEvent: (event: JobEvent) => void; onError?: (message: string) => void; onOpen?: () => void },
 ): () => void {
   const source = new EventSource(BASE + '/api/jobs/' + jobId + '/events')
+
+  source.onopen = () => handlers.onOpen?.()
 
   source.onmessage = (message: MessageEvent<string>) => {
     let event: JobEvent
@@ -148,9 +151,6 @@ export function subscribeJobEvents(
       return  // 解析不了的行直接跳过，不能因为一行坏数据把整条日志流打断
     }
     handlers.onEvent(event)
-    if (event.type === 'job.finished' || event.type === 'job.failed') {
-      source.close()
-    }
   }
 
   source.onerror = () => {

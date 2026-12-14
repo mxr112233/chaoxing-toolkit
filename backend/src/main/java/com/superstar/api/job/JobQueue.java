@@ -39,9 +39,7 @@ import com.superstar.api.worker.WorkerProcess;
  *                                                   └──推 SSE / 落库───────┴──▶ SUCCESS | FAILED
  * </pre>
  *
- * 线程池大小取自 `superstar.global-concurrency`，**启动时定死**，改配置要重启。
- * 之所以不做成热更新：线程池扩容/缩容与"正在跑的任务"纠缠在一起，
- * 换来的收益只是少重启一次，不值得。
+ * 线程池初始大小取自 `superstar.global-concurrency`，运行期间由设置页动态调整上限。
  */
 @Component
 public class JobQueue {
@@ -66,8 +64,9 @@ public class JobQueue {
     // JSON 工具。补发终态事件时要现拼一段 JSON。
     private final ObjectMapper mapper;
 
-    // 真正干活的线程池。**全局同时跑几个任务由它的大小决定**，启动时定死（改配置要重启）。
+    // 真正干活的线程池。核心线程数即全局同时运行任务的上限。
     private final ExecutorService pool;
+    private final ConcurrencyGate concurrencyGate;
     // 现在有哪些任务对应哪个进程。取消时靠它找到要杀的那个进程。
     private final Map<String, WorkerProcess> running = new ConcurrentHashMap<>();
     // 只用来给线程起名字（job-runner-1/2…），排查日志时好认。
@@ -84,7 +83,8 @@ public class JobQueue {
         this.mapper = mapper;
 
         int size = properties.globalConcurrency();
-        this.pool = Executors.newFixedThreadPool(size, runnable -> {
+        this.concurrencyGate = new ConcurrencyGate(size);
+        this.pool = Executors.newFixedThreadPool(8, runnable -> {
             Thread thread = new Thread(runnable, "job-runner-" + threadCounter.incrementAndGet());
             thread.setDaemon(true);     // 主进程退出时别被卡住
             return thread;
@@ -95,6 +95,16 @@ public class JobQueue {
     /** 排进队列。调用后立刻返回，前端靠 SSE 看进展。 */
     public void submit(String jobId) {
         pool.execute(() -> runSafely(jobId));
+    }
+
+    /** 保存全局并发设置后立即调整执行上限。缩容时已运行任务自然结束后才会补充新任务。 */
+    public void setGlobalConcurrency(int size) {
+        concurrencyGate.setLimit(size);
+        log.info("任务队列并发上限已调整为 {}", size);
+    }
+
+    int globalConcurrency() {
+        return concurrencyGate.limit();
     }
 
     /**
@@ -134,12 +144,20 @@ public class JobQueue {
     /** 兜住一切意外：这里抛出异常会让线程池里的线程静默死掉，任务永远停在 RUNNING。 */
     private void runSafely(String jobId) {
         try {
+            concurrencyGate.enter();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+        }
+        try {
             run(jobId);
         } catch (Throwable error) {
             log.error("任务 {} 执行过程中出意外", jobId, error);
             // getMessage() 可能是 null（比如反射的 ClassCastException），那就退回类名，别写出一句"后端异常：null"
             String reason = error.getMessage() != null ? error.getMessage() : error.getClass().getSimpleName();
             markFailed(jobId, null, "后端异常：" + reason);
+        } finally {
+            concurrencyGate.leave();
         }
     }
 
@@ -157,7 +175,13 @@ public class JobQueue {
             return;
         }
 
-        jobMapper.markStarted(jobId, Instant.now());
+        // 上面那次状态检查只是省一次 UPDATE；真正的裁判是这条 CAS——
+        // 取消可能刚好插在检查和这里之间，那时库里已经是 CANCELLED，CAS 会返回 0。
+        if (jobMapper.markStarted(jobId, Instant.now()) == 0) {
+            log.info("任务 {} 已不是 QUEUED（多半是排队时被取消），不再执行", jobId);
+            hub.complete(jobId);
+            return;
+        }
         Path workDir = properties.jobWorkDir(jobId);
         try {
             Files.createDirectories(workDir);
@@ -202,6 +226,13 @@ public class JobQueue {
 
         int exitCode;
         running.put(jobId, process);
+        // 关上 launch 与 put 之间的窗口：取消如果恰好落在这两行中间，cancel() 在 running
+        // 里找不到进程，只会补一条终态事件、不会杀进程。这里复查一次库里的状态，
+        // 已经是 CANCELLED 就立刻杀——waitFor 返回后，收尾逻辑会照常补发终态并关流。
+        if (jobMapper.findById(jobId).map(Job::status).orElse(null) == JobStatus.CANCELLED) {
+            log.info("任务 {} 在启动瞬间被取消，直接杀进程 pid={}", jobId, process.pid());
+            process.kill();
+        }
         try {
             exitCode = process.waitFor();
         } catch (InterruptedException e) {
