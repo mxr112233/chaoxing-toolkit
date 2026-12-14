@@ -14,7 +14,7 @@
 | 页面 | 总览、账号、任务列表、新建任务、详情、设置六页已接接口 |
 | 本地托管 | Maven 打包时将已有 frontend/dist 放入 jar，支持 SPA 路由回退 |
 | 配置传递 | 题库和通知从设置到 JobSpecWriter，再由 ini_writer 写入 ini，未做真实上游验收 |
-| Windows 安装包 | MSI（WiX 3.14），per-user、可选安装目录、单入口 SuperStar.exe、关页面后端自动退出 |
+| Windows 安装包 | MSI（WiX 3.14），per-user / per-machine 双上下文、可选安装目录、根目录只放 SuperStar.exe（其余在 app\）、桌面与开始菜单快捷方式、同版本覆盖安装、关页面后端自动退出 |
 
 ## 尚未完成或尚未验收
 
@@ -54,6 +54,13 @@ M3 验收使用 `.tmp/m3-route-check` 隔离数据和假上游，未连接真实
 
 backend/target/surefire-reports 中仍可能有已删除的 CredentialCipherTest 旧报告。本轮 11 项结果取 Maven 本次输出，没有汇总遗留报告。
 
+## 2026-12-14 后台标签页误退出修复
+
+- 根因：后端把 30 秒没心跳的页面一律当成已关闭；浏览器会把后台标签页的定时器节流到一分钟一次甚至冻结，隐藏页面因此被误判，后端空闲退出。详见 docs/DECISIONS.md D39。
+- 改动：前端上报 visible/hidden（`visibilitychange`、`pageshow`、`focus`）并在切回前台立即 `open`，每个文档实例独立 sessionId；后端隐藏会话按 `hidden-session-ttl-seconds`（默认 86400 秒）兜底，可见会话仍按 30 秒。
+- 验证：Maven 测试 19/19（新增 SessionRegistryTest 6 项）、`npm run build` 通过、jar 打包通过；隔离实例（`session-ttl-seconds=2`、`idle-grace-seconds=2`）实测隐藏会话 8 秒后仍存活、`close` 后退出、可见会话无心跳退出。
+- 未验证：真实浏览器后台挂 5 分钟以上再切回的场景。
+
 ## 已知实现差异
 
 - 文档曾称默认仅监听 127.0.0.1，但 application.yml 没有配置 server.address。启动时应显式绑定回环地址，当前没有应用登录鉴权。
@@ -69,3 +76,14 @@ backend/target/surefire-reports 中仍可能有已删除的 CredentialCipherTest
 3. 推进 Windows 安装包与干净环境安装验收。
 
 开发构建命令见 README，接口和假上游验证方法见 docs/API.md。环境权限与版本随会话变化，旧沙箱和 TLS 绕行记录不作为当前必需条件，也不建议关闭 TLS 证书验证。
+
+## 2026-12-14 安装目录布局与快捷方式优化
+
+- 安装根目录只保留 `SuperStar.exe`，Java / Python / worker / 上游 / `app.jar` 全部收进 `app\`；启动器改为从 `app\` 解析 `runtime\bin\java.exe`、`app.jar`、`python.exe`、`service\worker.py`、`upstream`，端口文件移到 `app\runtime\port.txt`。
+- `installer\msi\main.wxs`：INSTALLDIR 改挂 `ProgramFiles64Folder`（per-machine → `C:\Program Files\SuperStar`；per-user 由 Windows Installer 重定向到 `%LOCALAPPDATA%\Programs\SuperStar`）；快捷方式组件写标准的 `DesktopFolder` / `ProgramMenuFolder`，由安装上下文自动重定向到当前用户或所有用户的桌面/开始菜单；注册表键值根用 `HKMU`；新增 `MajorUpgrade AllowSameVersionUpgrades="yes"`；启动器内嵌 `installer\launcher\SuperStar.ico` 图标（`scripts\make-launcher-icon.ps1` 从 `frontend/public/icons/icon-512.png` 生成）。
+- `scripts\build-msi.ps1`：新增“组装安装布局”一步（根目录仅 `SuperStar.exe` + `app\`，不符合即抛错）；修正 light 的 `-pdbout` 参数（旧脚本写的 `-pdb` 被当成源文件，报 LGHT0103）。
+- 实测（本机管理员会话，UAC 已关闭）：旧版（per-machine，装于 Desktop\1）上用 `msiexec /i ... ALLUSERS=1` 覆盖升级成功，旧产品被移除、旧空目录清空；默认 `msiexec /i ...` 装成 per-user（`%LOCALAPPDATA%\Programs\SuperStar`，用户桌面/开始菜单快捷方式，`HKCU\Software\SuperStar`）；`ALLUSERS=1` 装成 per-machine（`C:\Program Files\SuperStar`，`C:\Users\Public\Desktop\SuperStar.lnk`、所有用户开始菜单，快捷方式目标正确）；两种上下文启动器 `--no-browser --silent` 退出码 0、`/actuator/health` 为 UP、首页 200、java 进程来自 `<安装目录>\app\runtime\bin\java.exe`；安装版自带的 `app\python.exe app\service\tests\run_checks.py` 7/7 通过；两种上下文卸载后安装目录、快捷方式、开始菜单目录、注册表键均清干净。
+- 最终机器状态：保留新版的 per-machine 安装（`C:\Program Files\SuperStar`，公共桌面快捷方式）。
+- 22:39 更新：把 22:30 构建的 `app.jar`（D39 后台标签页会话修复，42515298 字节）放进镜像重打 MSI（137.8 MB），在旧构建的 per-machine 安装上覆盖安装验证通过（退出码 0，启动器健康检查 UP、首页 200）；本机已装此次构建。
+- 22:48 更新：换新图标后重打——`installer\launcher\SuperStar.ico`（199961 字节，7 个尺寸，来源 `scripts\app-icon.jpg` → `scripts\make-app-icons.py` → `make-launcher-icon.ps1`）内嵌进启动器（`SuperStar.exe` 208896 字节）；`app.jar` 换成 22:45 构建（42983193 字节，含新 favicon/PWA 图标）；MSI 138.3 MB，per-machine 覆盖安装验证通过（退出码 0、快捷方式在、启动器健康检查 UP）。
+- 22:58 发布准备：版本号升到 1.0.1（`main.wxs` ProductVersion 1.0.1.0、`license.rtf`、`build-msi.ps1` 默认 `Version`、README）；README 新增「反馈问题」章节；构建 `dist\SuperStar-Setup-1.0.1.msi`（138.3 MB，SHA256 23C344284C845BF19204BE9A0DF2E634098814A52E4CAE09592B917ACBB6E630），已从 1.0.0 覆盖升级验证通过（ARP 显示 1.0.1.0，旧 ProductCode `{6C06F902-…}` 被替换为 `{BC0FC125-…}`）。待审核后提交 PR 并建 v1.0.1 release。

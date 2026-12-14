@@ -2,11 +2,17 @@
  * 页面存活心跳：告诉后端“还有人在看”，页面关掉时后端才能及时退出。
  *
  * 为什么不复用 SSE：只有任务详情页有 SSE，首页和账号页也会让用户以为程序还在跑。
- * 所以每个标签页一个 sessionId，独立上报。
+ * 所以每个页面实例一个 sessionId，独立上报。
+ *
+ * 两个浏览器坑：
+ * 1. 后台标签页的 setInterval 会被节流（Chrome 隐藏 5 分钟后最多一分钟一次，冻结时完全不跑），
+ *    按 10 秒心跳判断存活必然误杀。所以用 visibilitychange 明确上报隐藏/可见，
+ *    隐藏期间后端不按短超时判死；切回前台马上再报到一次。
+ * 2. 同一个标签页刷新时旧文档发 close、新文档发 open；如果两个文档共用一个 id，
+ *    晚到的 close 会把新页面的登记删掉。所以每个文档新开一个 id，不复用 sessionStorage。
  */
 import { BASE } from './api/client'
 
-const STORAGE_KEY = 'superstar.sessionId'
 const PING_INTERVAL_MS = 10_000
 
 let sessionId: string | null = null
@@ -21,18 +27,8 @@ function createId(): string {
   return 's-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10)
 }
 
-function readId(): string {
-  try {
-    const saved = window.sessionStorage.getItem(STORAGE_KEY)
-    if (saved) {
-      return saved
-    }
-    const created = createId()
-    window.sessionStorage.setItem(STORAGE_KEY, created)
-    return created
-  } catch {
-    return createId()
-  }
+function isHidden(): boolean {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden'
 }
 
 async function post(path: string, keepalive = false): Promise<void> {
@@ -43,7 +39,7 @@ async function post(path: string, keepalive = false): Promise<void> {
     await fetch(BASE + '/api/session' + path, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ sessionId }),
+      body: JSON.stringify({ sessionId, hidden: isHidden() }),
       keepalive,
     })
   } catch {
@@ -59,7 +55,7 @@ function close(): void {
     window.clearInterval(timer)
     timer = null
   }
-  const payload = JSON.stringify({ sessionId })
+  const payload = JSON.stringify({ sessionId, hidden: isHidden() })
   const beacon = globalThis.navigator?.sendBeacon
   if (typeof beacon === 'function') {
     try {
@@ -72,17 +68,46 @@ function close(): void {
   void post('/close', true)
 }
 
+/** 切到后台时用 keepalive 发，页面随后被冻结也不影响这个请求出门。 */
+function reportVisibility(): void {
+  if (!sessionId) {
+    return
+  }
+  if (isHidden()) {
+    void post('/hide', true)
+  } else {
+    void post('/open')
+  }
+}
+
+function startHeartbeat(): void {
+  if (timer === null) {
+    timer = window.setInterval(() => {
+      void post('/ping')
+    }, PING_INTERVAL_MS)
+  }
+}
+
+/** 从 bfcache 恢复或刷新回来时立刻重新报到并恢复心跳（pagehide 里的 close 会清掉定时器）。 */
+function reportVisible(): void {
+  if (!isHidden()) {
+    startHeartbeat()
+    void post('/open')
+  }
+}
+
 /** 应用挂载时调用一次。重复调用是安全的。 */
 export function startSession(): void {
   if (started) {
     return
   }
   started = true
-  sessionId = readId()
+  sessionId = createId()
   void post('/open')
-  timer = window.setInterval(() => {
-    void post('/ping')
-  }, PING_INTERVAL_MS)
+  startHeartbeat()
+  document.addEventListener('visibilitychange', reportVisibility)
+  window.addEventListener('pageshow', reportVisible)
+  window.addEventListener('focus', reportVisible)
   window.addEventListener('pagehide', close)
   window.addEventListener('beforeunload', close)
 }

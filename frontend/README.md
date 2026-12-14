@@ -10,8 +10,9 @@ frontend/
 ├── public/
 │   ├── manifest.webmanifest
 │   ├── sw.js               最小 service worker（仅缓存应用外壳）
-│   ├── favicon.svg
-│   └── icons/              PWA 图标（192 / 512 / maskable 512）
+│   ├── favicon.ico         站点图标（16 / 32 / 48）
+│   ├── apple-touch-icon.png
+│   └── icons/              PWA 图标（192 / 512 / maskable 512，来自 scripts/app-icon.jpg）
 ├── src/
 │   ├── main.ts
 │   ├── App.vue
@@ -24,7 +25,6 @@ frontend/
 │       └── OverviewView.vue /overview
 └── scripts/
     ├── build.mjs           构建入口（见下）
-    ├── gen-icons.mjs       生成 PWA PNG 图标
     └── serve-dist.mjs      本地预览 dist
 ```
 
@@ -37,7 +37,7 @@ npm run type-check   # vue-tsc 类型检查
 npm run build        # 类型检查 + 构建到 dist/
 npm run build:vite   # 官方 vite build（需要本机能创建子进程）
 npm run preview      # 预览构建产物
-npm run icons        # 重新生成 PWA 图标
+npm run icons        # 从 scripts/app-icon.jpg 重新生成 PWA 图标（需要 Python + Pillow）
 ```
 
 ## 关于构建脚本
