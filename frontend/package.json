@@ -9,7 +9,7 @@
     "build:sandbox": "vue-tsc --noEmit && node scripts/build.mjs",
     "preview": "vite preview",
     "type-check": "vue-tsc --noEmit",
-    "icons": "node scripts/gen-icons.mjs"
+    "icons": "python ../scripts/make-app-icons.py"
   },
   "dependencies": {
     "vue": "3.5.13",

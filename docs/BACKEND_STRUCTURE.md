@@ -10,6 +10,7 @@
 | job | JobService、JobMapper、JobQueue、JobSpecWriter、ConcurrencyRules、StartupRecovery，负责事务、队列、状态与恢复；支持课程任务和按链接作业任务 |
 | worker | WorkerLauncher、WorkerProcess、EventTailer，负责进程生命周期与事件文件跟随 |
 | sse | JobEventHub，负责订阅、历史回放和终态关流 |
+| session | SessionRegistry、SessionController、IdleShutdown，页面心跳、可见/隐藏会话与空闲退出 |
 | report | OverviewService 与总览接口 |
 | setting | SettingsService 与设置接口 |
 | system | 健康检查、元信息、本机目录选择接口 |
@@ -43,4 +44,4 @@
 
 ## 测试入口
 
-Java 测试源码目前为 ConcurrencyRulesTest 与 EventTailerTest。Python 回归位于 service/tests/run_checks.py，接口冒烟位于 scripts/api-smoke.mjs。历史测试结果及尚未完成的验收统一记录在 HANDOFF.md。
+Java 测试源码目前为 ConcurrencyGateTest、ConcurrencyRulesTest、EventTailerTest 与 SessionRegistryTest。Python 回归位于 service/tests/run_checks.py，接口冒烟位于 scripts/api-smoke.mjs。历史测试结果及尚未完成的验收统一记录在 HANDOFF.md。

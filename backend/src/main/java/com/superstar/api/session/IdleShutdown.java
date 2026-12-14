@@ -53,7 +53,10 @@ public class IdleShutdown {
         if (now.isBefore(startedAt.plusSeconds(properties.startupGraceSeconds()))) {
             return;
         }
-        int expired = sessions.expireOlderThan(properties.sessionTtlSeconds());
+        // 隐藏页面用更长的兜底超时：后台标签页的定时器会被浏览器节流/冻结，
+        // 按可见页面的 30 秒判死会把还开着的页面误当成已关闭。
+        int expired = sessions.expireOlderThan(
+                properties.sessionTtlSeconds(), properties.hiddenSessionTtlSeconds());
         if (expired > 0) {
             log.info("有 {} 个页面心跳超时，按已关闭处理", expired);
         }

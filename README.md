@@ -1,7 +1,7 @@
 # 超星小工具（SuperStar）
 
 ![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey)
-![Version](https://img.shields.io/badge/version-1.0.0-blue)
+![Version](https://img.shields.io/badge/version-1.0.1-blue)
 ![Installer](https://img.shields.io/badge/installer-MSI-4B8BBE)
 ![Java](https://img.shields.io/badge/Java-21-orange)
 ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.3.5-6DB33F)
@@ -37,14 +37,16 @@
 - **任务**：课程任务 / 作业任务（填作业链接，可选预览或提交）、批量创建、取消、队列、并发限制
 - **实时**：日志与进度 SSE 推送、历史回放、详情页实时进度条
 - **页面**：总览、账号、任务列表、新建任务、任务详情、设置
-- **安装版**：中文 MSI 向导、可选安装目录、单入口 `SuperStar.exe`、关掉页面后端自动退出
+- **安装版**：中文 MSI 向导、可选安装目录、根目录只放 `SuperStar.exe`（运行环境都在 `app\`）、桌面与开始菜单快捷方式、关掉页面后端自动退出
 
 ## 安装
 
-1. 到 [Releases](https://github.com/mxr112233/chaoxing-toolkit/releases) 下载 `SuperStar-Setup-1.0.0.msi`
+1. 到 [Releases](https://github.com/mxr112233/chaoxing-toolkit/releases) 下载 `SuperStar-Setup-1.0.1.msi`
 2. 双击，按中文向导走：选择安装目录 → 安装 → 完成
-   - 默认装到 `%LOCALAPPDATA%\Programs\SuperStar`（不需要管理员权限），向导里可以改到任意目录
-3. 装完从开始菜单或桌面启动 **SuperStar**（或双击安装目录里的 `SuperStar.exe`）
+   - 默认按当前用户装到 `%LOCALAPPDATA%\Programs\SuperStar`（不需要管理员权限）；以管理员权限安装时落到 `C:\Program Files\SuperStar`，向导里也可以改到任意目录
+   - 安装目录根目录只有 `SuperStar.exe`，Java / Python / 脚本 / 上游等运行文件全部在 `app\` 子目录
+   - 已经装过同版本的旧包时，直接双击新包会自动卸载旧版再安装，不需要先手动卸载
+3. 装完桌面和开始菜单都有 **SuperStar** 快捷方式（按当前用户安装时放当前用户的桌面/开始菜单，按机器安装时放所有用户的公共桌面/开始菜单），也可以直接双击安装目录里的 `SuperStar.exe`
 4. 浏览器自动打开 `http://127.0.0.1:18080/`（端口被占用会自动往后找）
 
 安装包自带 Java 运行时和 Python 3.14，不需要另外装环境。
@@ -58,13 +60,27 @@
 
 ### 关闭程序
 
-把打开的 SuperStar 页面全部关掉就行：后端会在约 5 秒内把未结束的任务标成「已取消」并退出（页面异常崩溃时靠 30 秒心跳超时兜底）。启动后前 3 分钟内不会触发这个退出判断，避免浏览器还没打开就把自己关了。
+把打开的 SuperStar 页面全部关掉就行：后端会在约 5 秒内把未结束的任务标成「已取消」并退出。切到后台或最小化的页面不会被当成已关闭：页面会主动上报隐藏状态，后端对隐藏会话不按 30 秒心跳判死（后台标签页的定时器会被浏览器节流甚至冻结）。浏览器异常崩溃收不到关闭通知时，可见页面 30 秒、隐藏页面 24 小时没有心跳后兜底清理。启动后前 3 分钟内不会触发这个退出判断，避免浏览器还没打开就把自己关了。
 
 ### 卸载
 
 Windows「设置 → 应用 → SuperStar → 卸载」。
 
 账号与任务数据在 `%LOCALAPPDATA%\SuperStar`，卸载默认保留；要一起删就手动删掉这个目录。
+
+## 反馈问题
+
+使用过程中遇到问题，请到项目仓库的 [Issues](https://github.com/mxr112233/chaoxing-toolkit/issues) 提交，并尽可能附上日志或操作过程：
+
+- 做了什么操作、期望什么结果、实际发生了什么（能稳定复现的步骤最好）
+- 安装包版本（如 1.0.1）与 Windows 版本
+- 相关日志（都在 `%LOCALAPPDATA%\SuperStar` 下）：
+  - `launcher.log`：启动器日志
+  - `application.log`：后端日志
+  - `jobs\<任务ID>\stderr.log`、`jobs\<任务ID>\events.jsonl`：单个任务的错误输出与事件流
+- 任务详情页上的报错信息或截图
+
+提交前请把日志里的账号、密码、Cookie 等敏感信息删掉。
 
 ## 数据与安全
 
@@ -99,9 +115,9 @@ java -jar backend/target/superstar-api-0.0.1-SNAPSHOT.jar --server.address=127.0
 powershell -ExecutionPolicy Bypass -File scripts\build-msi.ps1
 ```
 
-产物：`dist\SuperStar-Setup-1.0.0.msi`（约 137.6 MB）。
+产物：`dist\SuperStar-Setup-1.0.1.msi`（约 138 MB）。
 
-脚本做的四件事：用 `csc` 编译 `SuperStar.exe` 启动器 → `heat` 生成文件清单 → `candle` / `light` 链接 MSI（中文界面，语言包在 `installer\msi\WixUI_zh_cn.wxl`）。
+脚本做的五件事：用 `csc` 编译 `SuperStar.exe` 启动器（图标来自 `installer\launcher\SuperStar.ico`，可用 `scripts\make-launcher-icon.ps1` 从 `frontend/public/icons/icon-512.png` 重新生成）→ 把镜像里除启动器外的全部内容放进 `app\` 组装安装布局（根目录只留 `SuperStar.exe`）→ `heat` 生成文件清单 → `candle` / `light` 链接 MSI（中文界面，语言包在 `installer\msi\WixUI_zh_cn.wxl`）。
 
 ## 目录
 

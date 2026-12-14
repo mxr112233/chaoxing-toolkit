@@ -86,13 +86,15 @@ internal static class Launcher
             dataDir = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SuperStar");
         }
-        string portFile = Path.Combine(installDir, "runtime", "port.txt");
+        // 安装根目录只放 SuperStar.exe，Java / Python / 脚本 / 上游全部在 app\ 下。
+        string appDir = Path.Combine(installDir, "app");
+        string portFile = Path.Combine(appDir, "runtime", "port.txt");
         s_logFile = Path.Combine(dataDir, "launcher.log");
 
         try
         {
             Directory.CreateDirectory(dataDir);
-            LogLine("启动 installDir=" + installDir + " dataDir=" + dataDir);
+            LogLine("启动 installDir=" + installDir + " appDir=" + appDir + " dataDir=" + dataDir);
 
             int running = ReadPort(portFile);
             LogLine("port.txt 记录端口=" + running);
@@ -106,10 +108,10 @@ internal static class Launcher
             string tmpDir = Path.Combine(dataDir, "tmp");
             Directory.CreateDirectory(tmpDir);
 
-            string javaExe = Path.Combine(installDir, "runtime", "bin", "java.exe");
-            if (!File.Exists(javaExe))
+            string javaExe = Path.Combine(appDir, "runtime", "bin", "java.exe");
+            if (!File.Exists(javaExe) || !File.Exists(Path.Combine(appDir, "app.jar")))
             {
-                return Fail("找不到 runtime\\bin\\java.exe，安装可能不完整，请重新安装。", silent);
+                return Fail("找不到 app\\runtime\\bin\\java.exe 或 app\\app.jar，安装可能不完整，请重新安装。", silent);
             }
 
             int port = FindFreePort(BasePort);
@@ -117,7 +119,7 @@ internal static class Launcher
 
             var psi = new ProcessStartInfo();
             psi.FileName = Path.Combine("runtime", "bin", "java.exe");
-            psi.WorkingDirectory = installDir;
+            psi.WorkingDirectory = appDir;
             psi.Arguments = "-jar app.jar --server.address=127.0.0.1 --server.port=" + port
                             + " --superstar.exit-on-idle=true";
             psi.UseShellExecute = false;
@@ -125,12 +127,12 @@ internal static class Launcher
             psi.EnvironmentVariables["TEMP"] = tmpDir;
             psi.EnvironmentVariables["TMP"] = tmpDir;
             psi.EnvironmentVariables["SUPERSTAR_DATA_DIR"] = dataDir;
-            psi.EnvironmentVariables["SUPERSTAR_PYTHON"] = Path.Combine(installDir, "python.exe");
-            psi.EnvironmentVariables["SUPERSTAR_WORKER_SCRIPT"] = Path.Combine(installDir, "service", "worker.py");
-            psi.EnvironmentVariables["SUPERSTAR_UPSTREAM_DIR"] = Path.Combine(installDir, "upstream");
+            psi.EnvironmentVariables["SUPERSTAR_PYTHON"] = Path.Combine(appDir, "python.exe");
+            psi.EnvironmentVariables["SUPERSTAR_WORKER_SCRIPT"] = Path.Combine(appDir, "service", "worker.py");
+            psi.EnvironmentVariables["SUPERSTAR_UPSTREAM_DIR"] = Path.Combine(appDir, "upstream");
             psi.EnvironmentVariables["LOGGING_FILE_NAME"] = Path.Combine(dataDir, "application.log");
 
-            Environment.CurrentDirectory = installDir;
+            Environment.CurrentDirectory = appDir;
             LogLine("启动命令 " + psi.FileName + " " + psi.Arguments);
             Process.Start(psi);
             LogLine("java 已启动，等待健康检查");

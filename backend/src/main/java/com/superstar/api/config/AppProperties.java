@@ -42,8 +42,13 @@ public record AppProperties(
         @DefaultValue("false") boolean exitOnIdle,
         /** 页面全关之后等几秒再退，防止刷新页面被误判成关闭。 */
         @DefaultValue("5") int idleGraceSeconds,
-        /** 页面心跳超过多少秒没来就算这个页面没了（浏览器崩溃/断网时靠它兜底）。 */
+        /** 可见页面的心跳超过多少秒没来就算这个页面没了（浏览器崩溃/断网时靠它兜底）。 */
         @DefaultValue("30") int sessionTtlSeconds,
+        /**
+         * 隐藏页面（后台标签页/最小化）的兜底超时。后台定时器会被浏览器节流到一分钟一次
+         * 甚至冻结，不能按 sessionTtlSeconds 判死；只有这么久完全没心跳才当它没了。
+         */
+        @DefaultValue("86400") int hiddenSessionTtlSeconds,
         /** 启动后多少秒内不执行退出判断（浏览器启动慢、页面还没连上时别误杀）。 */
         @DefaultValue("180") int startupGraceSeconds
 ) {
@@ -65,6 +70,9 @@ public record AppProperties(
         }
         if (logRetentionDays < 1) {
             throw new IllegalArgumentException("superstar.log-retention-days 必须 >= 1，当前 " + logRetentionDays);
+        }
+        if (sessionTtlSeconds < 1 || hiddenSessionTtlSeconds < 1) {
+            throw new IllegalArgumentException("superstar.session-ttl-seconds 与 hidden-session-ttl-seconds 必须 >= 1");
         }
     }
 

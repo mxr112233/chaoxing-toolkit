@@ -369,3 +369,20 @@
 - 保留既有决策编号与历史上游侦察，旧 Docker 路线由 D28/D29 取代，旧环境问题不作为现行前置条件。
 - 本次仅修改文档，没有重新执行构建和测试。并发设置的生效说明、监听地址说明按现有源码纠正，相关实现问题留在 HANDOFF.md。
 - 如果后续实现改变，更新对应契约和交接状态，同时追加必要的决策调整记录。
+
+## D39 页面生命检测区分可见/隐藏会话，修复后台标签页误退出（2026-12-14）
+
+- **现象**：用户停止任务后把页面放在后台一段时间再切回来，后端已经退出。
+- **根因**：`IdleShutdown` 把所有会话一视同仁，30 秒没收到心跳就当成页面已关闭；前端 `session.ts` 只靠 `setInterval(10s)` 发心跳。浏览器会对后台标签页做定时器节流（Chrome 隐藏约 5 分钟后降到每分钟一次，冻结时完全不跑）甚至休眠标签页，心跳间隔必然超过 30 秒，于是隐藏页面被误判关闭、后端按空闲退出。任务详情页的 SSE 在任务结束后关闭，页面不再有其他网络活动，所以现象更容易在“停止任务后”出现。另外旧实现把 sessionId 存在 `sessionStorage`，刷新时新旧文档共用 id，旧文档晚到的 close 可能删掉新文档的登记。
+- **选择**：会话记录增加 `hidden` 状态。前端监听 `visibilitychange`/`pageshow`/`focus`，切后台用 `keepalive` 发 `/api/session/hide`，切回前台立即 `/api/session/open`，心跳带上当前可见性；每个文档实例新生成 sessionId，不复用 `sessionStorage`。后端隐藏会话不按 `session-ttl-seconds`（30 秒）判死，改用 `hidden-session-ttl-seconds`（默认 86400 秒）兜底；可见会话逻辑不变，`close` 立即删除。
+- **为什么不是只调大 TTL/心跳间隔**：调大到 2 分钟能覆盖一分钟一次的节流，但覆盖不了标签页冻结/休眠；按 SSE 连接数算存活又覆盖不了没有 SSE 的首页/账号页，且休眠标签页仍可能断开连接。
+- **代价**：浏览器在页面隐藏时崩溃/被杀，后端要等 24 小时兜底才退出；正常关标签页/关窗口仍靠 `pagehide` 的 close 立即退出。
+- **验证**：`SessionRegistryTest` 6 项；隔离 JAR 实测 `session-ttl-seconds=2`、`idle-grace-seconds=2` 时隐藏会话存活超过 8 秒、`close` 后退出、可见会话无心跳后退出；`npm run build` 通过。未在真实浏览器后台挂 5 分钟以上复现验证。
+- **推翻条件**：浏览器厂商提供可靠的页面关闭/存活 API（如 Web Locks 在服务端可观测）时，可去掉隐藏兜底超时。
+
+## D40 安装目录收进 app\ 子目录并补齐快捷方式图标（2026-12-14）
+
+- **现象**：MSI 装完后安装目录根下平铺了 33 个 `.pyd` 和一批 dll / ico / python 文件，`SuperStar.exe` 混在里面很难找；用户反馈装完找不到桌面快捷方式。核对旧 MSI：Shortcut 表里确有桌面/开始菜单两项（本机 per-machine 安装也确实生成了桌面快捷方式），但启动器编译时没带 `/win32icon`，快捷方式只是默认的空白程序图标，辨识度很差。
+- **选择**：`scripts\build-msi.ps1` 组装安装布局——根目录只放 `SuperStar.exe`，其余全部放进 `app\`，启动器改从 `app\` 解析 `runtime\bin\java.exe`、`app.jar`、`python.exe`、`service\worker.py`、`upstream`、`runtime\port.txt`；`main.wxs` 的 INSTALLDIR 挂到 `ProgramFiles64Folder`（per-user 时 Windows Installer 自动重定向到 `%LOCALAPPDATA%\Programs`），快捷方式组件写标准的 `DesktopFolder` / `ProgramMenuFolder`（由安装上下文重定向到当前用户或所有用户），键值根用 `HKMU`；新增 `MajorUpgrade AllowSameVersionUpgrades="yes"`；生成多尺寸 `installer\launcher\SuperStar.ico` 并用 `/win32icon` 内嵌进启动器。
+- **踩过的坑**：WiX 3 的 `<Component><Condition>` 会写进 Component 表的 Condition 列（不是独立的 Condition 表，查询时别被误导）；`CommonDesktopFolder` / `CommonProgramsFolder` 不是 MSI 标准目录属性，写了会被解析成 TARGETDIR（实测 `E:\`），产生“组件已安装但快捷方式没出现”的假象——per-machine 要用 `DesktopFolder` / `ProgramMenuFolder` 自带的上下文重定向；`light.exe` 的 PDB 参数是 `-pdbout`，写 `-pdb` 会把后面当源文件报 LGHT0103；`scripts\*.ps1` 含中文时必须存成 UTF-8 with BOM（Windows PowerShell 5.1 否则按 GBK 解析报语法错）。
+- **代价**：从旧包升级会换成新的安装位置（旧版在用户自选目录的文件随旧产品卸载一起清理）；同版本覆盖依赖 AllowSameVersionUpgrades。推翻条件：以后改单文件打包，或把默认改成 per-machine 时重写本条。

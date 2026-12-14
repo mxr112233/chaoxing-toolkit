@@ -38,4 +38,6 @@ superstar:
   exit-on-idle: ${SUPERSTAR_EXIT_ON_IDLE:false}
   idle-grace-seconds: ${SUPERSTAR_IDLE_GRACE_SECONDS:5}
   session-ttl-seconds: ${SUPERSTAR_SESSION_TTL_SECONDS:30}
+  # 后台标签页会被浏览器节流/冻结，隐藏页面按这个长超时兜底（默认 24 小时）
+  hidden-session-ttl-seconds: ${SUPERSTAR_HIDDEN_SESSION_TTL_SECONDS:86400}
   startup-grace-seconds: ${SUPERSTAR_STARTUP_GRACE_SECONDS:180}

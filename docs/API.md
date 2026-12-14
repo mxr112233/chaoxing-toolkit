@@ -205,7 +205,20 @@ interface Overview {
 冒烟测试里调它等于让整条流水线挂住。本项目的 `scripts/api-smoke.mjs` 故意跳过了它。
 该接口依赖后端所在机器的桌面环境，当前交付目标为本机 Windows 应用。
 
-## 7. 怎么验（不需要真账号）
+## 7. 页面会话 `/api/session`
+
+安装版（`--superstar.exit-on-idle=true`）用它判断是否还有页面开着：所有会话都没了并持续 `idle-grace-seconds` 后，后端取消未结束任务并退出。前端在 `App.vue` 挂载时调用一次 `startSession()`，每个文档实例新生成一个 `sessionId`（不复用 `sessionStorage`，避免刷新时旧页面晚到的 close 删掉新页面的登记）。
+
+| 方法 | 路径 | 请求体 | 说明 |
+|---|---|---|---|
+| POST | `/api/session/open` | `{sessionId, hidden?: boolean}` | 页面打开或从后台切回前台；登记/刷新会话并上报当前是否隐藏 |
+| POST | `/api/session/ping` | `{sessionId, hidden?: boolean}` | 每 10 秒心跳；`hidden` 不带时沿用上次状态 |
+| POST | `/api/session/hide` | `{sessionId}` | 页面切到后台/最小化；标记为隐藏会话 |
+| POST | `/api/session/close` | `{sessionId}` | 页面关闭（`sendBeacon` 或 `fetch keepalive`） |
+
+返回体统一为 `{active: number}`。可见页面超过 `session-ttl-seconds`（默认 30 秒）没心跳会被清理；隐藏页面不按这个短超时判死（后台标签页定时器会被节流到一分钟一次甚至冻结），只在超过 `hidden-session-ttl-seconds`（默认 24 小时）完全没心跳后兜底清理。页面切回前台会立刻重新 `open`，恢复为可见会话。
+
+## 8. 怎么验（不需要真账号）
 
 ```powershell
 # 1. 打包

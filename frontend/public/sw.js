@@ -1,12 +1,14 @@
 /* 最小 service worker：仅缓存应用外壳，登录/业务请求一律走网络。 */
-const CACHE_NAME = 'cx-shell-v2'
+const CACHE_NAME = 'cx-shell-v3'
 const SHELL_ASSETS = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
-  '/favicon.svg',
+  '/favicon.ico',
+  '/apple-touch-icon.png',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
+  '/icons/icon-maskable-512.png',
 ]
 
 self.addEventListener('install', (event) => {
