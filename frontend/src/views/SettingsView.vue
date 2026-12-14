@@ -9,9 +9,7 @@ import type { SettingsResponse } from '@/api/types'
  *
  * 分两类：
  * 1. **真接通**：并发、倍速、章节没开放时怎么办、日志保留天数。读写 /api/settings，改完就落库。
- * 2. **只存下来**：题库与通知。表单序列化成 JSON 字符串存进 tiku / notification 两个键，
- *    但建任务时还不会写进上游 config.ini——那一段要等 M3，页面上已标注。
- *    提前假装接通，用户填完却发现没生效，比直接说"还没做"更糟。
+ * 2. 题库与通知也会随任务配置写入上游 config.ini。
  *
  * 题库这块的信息是从上游 api/answer.py 读出来的，不是拍脑袋：
  * - AI 走的是 OpenAI SDK（answer.py:1114-1116），所以只要兼容 OpenAI 接口就行，不是限定某一家
@@ -55,7 +53,7 @@ function inRange(value: number | '', min: number, max: number): boolean {
 
 /** 全局并发：后端任务队列同时跑几个任务进程 */
 const globalJobs = ref<number | ''>(2)
-/** 单账号并发：同一个账号同时跑几个任务；同账号并发登录可能互相顶掉 */
+/** 同账号活跃任务目前由数据库约束为 1 */
 const accountJobs = ref<number | ''>(1)
 /** 章节并发：一个任务内部同时处理几个章节（上游 ini 里叫 jobs） */
 const chapterJobs = ref<number | ''>(4)
@@ -63,7 +61,7 @@ const speedLimit = ref('1.5')
 const notopenAction = ref('retry')
 
 const globalJobsValid = computed(() => inRange(globalJobs.value, CONCURRENCY_MIN, CONCURRENCY_MAX))
-const accountJobsValid = computed(() => inRange(accountJobs.value, CONCURRENCY_MIN, CONCURRENCY_MAX))
+const accountJobsValid = computed(() => accountJobs.value === 1)
 const chapterJobsValid = computed(() => inRange(chapterJobs.value, CONCURRENCY_MIN, CONCURRENCY_MAX))
 const logKeepDaysValid = computed(() => inRange(logKeepDays.value, LOG_DAYS_MIN, LOG_DAYS_MAX))
 
@@ -262,8 +260,8 @@ function applySettings(response: SettingsResponse) {
   dataDir.value = response.dataDir
   serverNotes.value = response.notes
 
-  globalJobs.value = Number(values.globalConcurrency ?? 2)
-  accountJobs.value = Number(values.perAccountConcurrency ?? 1)
+  globalJobs.value = Number(values.globalConcurrency ?? 4)
+  accountJobs.value = 1
   chapterJobs.value = Number(values.defaultChapterJobs ?? 4)
   speedLimit.value = values.defaultSpeed ?? '1.5'
   notopenAction.value = values.defaultNotopenAction ?? 'retry'
@@ -416,8 +414,8 @@ async function pickDirectory() {
         <h3 class="text-sm font-medium text-base-content">并发与速度</h3>
         <p class="mt-1 text-xs leading-relaxed text-base-content/50">
           <span class="text-base-content/70">章节并发</span>＝一个任务内部同时处理几个章节；
-          <span class="text-base-content/70">单账号并发</span>＝同一个账号同时跑几个任务，同账号并发登录可能互相顶掉，不确定就保持 1；
-          <span class="text-base-content/70">全局并发</span>＝后端同时跑几个任务。
+          <span class="text-base-content/70">单账号并发</span>＝目前每个账号最多一个活跃任务；
+          <span class="text-base-content/70">全局并发</span>＝后端同时运行的任务数上限，保存后立即生效。
           <br />
           <span class="text-warning">并发上限 8；章节并发超过 6 时禁用 2 倍速——8 并发 + 2 倍速实测会出现第二天进度被平台清零。</span>
         </p>
@@ -426,14 +424,14 @@ async function pickDirectory() {
             <span class="mb-2 block text-xs font-medium text-base-content/70">全局并发</span>
             <input v-model.number="globalJobs" type="number" :min="CONCURRENCY_MIN" :max="CONCURRENCY_MAX" step="1" class="input input-bordered w-full" :class="globalJobsValid ? '' : 'input-error'" placeholder="2" />
             <span class="mt-1 block text-xs" :class="globalJobsValid ? 'text-base-content/40' : 'text-error'">
-              {{ globalJobsValid ? '1–8，默认 2' : '请填 1–8 的整数' }}
+              {{ globalJobsValid ? '1–8，默认 4' : '请填 1–8 的整数' }}
             </span>
           </label>
           <label class="block">
             <span class="mb-2 block text-xs font-medium text-base-content/70">单账号并发</span>
-            <input v-model.number="accountJobs" type="number" :min="CONCURRENCY_MIN" :max="CONCURRENCY_MAX" step="1" class="input input-bordered w-full" :class="accountJobsValid ? '' : 'input-error'" placeholder="1" />
+            <input v-model.number="accountJobs" type="number" min="1" max="1" step="1" disabled class="input input-bordered w-full" placeholder="1" />
             <span class="mt-1 block text-xs" :class="accountJobsValid ? 'text-base-content/40' : 'text-error'">
-              {{ accountJobsValid ? '1–8，默认 1' : '请填 1–8 的整数' }}
+              目前固定为 1
             </span>
           </label>
           <label class="block">
@@ -468,10 +466,8 @@ async function pickDirectory() {
       <section class="rounded-2xl border border-base-300 bg-base-100 p-5">
         <div class="flex flex-wrap items-center gap-2">
           <h3 class="text-sm font-medium text-base-content">题库</h3>
-          <span class="badge badge-warning badge-sm">尚未接进上游配置 · M3 待办</span>
         </div>
         <p class="mt-1 text-xs leading-relaxed text-base-content/50">遇到章节测验时去哪里找答案。不选题库就只刷视频和文档，测验会被跳过。</p>
-        <p class="mt-1 text-xs leading-relaxed text-warning">现在填的内容只会存进设置里，建任务时还不会写进上游的 config.ini——接通要等 M3。</p>
 
         <div class="mt-4 grid gap-2 sm:grid-cols-2">
           <label
@@ -599,10 +595,8 @@ async function pickDirectory() {
       <section class="rounded-2xl border border-base-300 bg-base-100 p-5">
         <div class="flex flex-wrap items-center gap-2">
           <h3 class="text-sm font-medium text-base-content">完成通知</h3>
-          <span class="badge badge-warning badge-sm">尚未接进上游配置 · M3 待办</span>
         </div>
         <p class="mt-1 text-xs leading-relaxed text-base-content/50">跑完之后推一条消息到手机，不用守着屏幕。</p>
-        <p class="mt-1 text-xs leading-relaxed text-warning">同样只存进设置，跑完任务还不会真的发消息——接通要等 M3。</p>
         <div class="mt-4 grid gap-4 sm:grid-cols-2">
           <label class="block">
             <span class="mb-2 block text-xs font-medium text-base-content/70">方式</span>

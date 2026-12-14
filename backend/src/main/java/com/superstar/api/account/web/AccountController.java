@@ -3,6 +3,7 @@ package com.superstar.api.account.web;
 import com.superstar.api.account.service.AccountService;
 import com.superstar.api.account.dto.VerifyOutcome;
 import com.superstar.api.account.dto.AccountView;
+import com.superstar.api.account.dto.CourseView;
 import com.superstar.api.account.dto.CreateAccountRequest;
 import com.superstar.api.account.dto.UpdateAccountRequest;
 import jakarta.validation.Valid;
@@ -63,5 +64,11 @@ public class AccountController {
     @PostMapping("/{id}/login-check")
     public VerifyOutcome loginCheck(@PathVariable long id) {
         return accounts.verifyStored(id);
+    }
+
+    /** Reads the course list for one stored account. */
+    @GetMapping("/{id}/courses")
+    public List<CourseView> courses(@PathVariable long id) {
+        return accounts.courses(id);
     }
 }

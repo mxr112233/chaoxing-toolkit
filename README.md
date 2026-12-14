@@ -1,75 +1,138 @@
-# 超星小工具
+# 超星小工具（SuperStar）
 
-一句话：把 [lispringing/SuperStar](https://github.com/lispringing/SuperStar) 那个 Python 命令行脚本，包成本机的 Web 应用——浏览器里加账号、选课程、点运行、看实时日志。
+![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey)
+![Version](https://img.shields.io/badge/version-1.0.0-blue)
+![Installer](https://img.shields.io/badge/installer-MSI-4B8BBE)
+![Java](https://img.shields.io/badge/Java-21-orange)
+![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.3.5-6DB33F)
+![Vue](https://img.shields.io/badge/Vue-3-42B883)
+![Python](https://img.shields.io/badge/Python-3.14-3776AB)
+![License](https://img.shields.io/badge/license-MIT%20%28project%20only%29-green)
 
-## 项目进度
+![Release](https://img.shields.io/github/v/release/mxr112233/chaoxing-toolkit)
+![Stars](https://img.shields.io/github/stars/mxr112233/chaoxing-toolkit)
 
-| 里程碑 | 状态 |
+把上游的 Python 脚本项目 [SuperStar](https://github.com/lispringing/SuperStar) 包装成本机 Web 应用：Vue 3 前端 + Spring Boot 后端 + Python worker，一个 MSI 装完，双击即用，关掉网页后端自动退出。
+
+## 上游项目声明
+
+本项目封装的是下面这个 Python 脚本项目，上游的抓取、提交等核心逻辑都来自它：
+
+| 项 | 值 |
 |---|---|
-| M0 后端骨架 | 已完成：Spring Boot 3.3.5 / JDK 21，`GET /api/health` |
-| M1a worker 桥 | 已完成：`service/worker.py` 把 job-spec 变成 config.ini、拉起上游、把日志与进度写成 `events.jsonl` |
-| M2 后端核心 + 前端接线 | 已完成：账号 / 任务队列与状态机 / 取消 / SSE / 总览 / 设置 / 启动恢复；前端构建产物打进 jar 的 `static/`，单端口托管 |
-| 测试现状 | 单元测试 11/11（并发规则、事件跟随）；接口冒烟 26/26（`scripts/api-smoke.mjs`，假上游真跑一遍链路） |
-| M3.5、M4 | 未开工 |
-| 作业提交 | 只留接口，未实现 |
-| 容器交付线 | 已砍（D29）：目标是"下载后打开本地端口就能用"，不是部署到服务器 |
+| 仓库 | [lispringing/SuperStar](https://github.com/lispringing/SuperStar) |
+| 固定版本 | commit `6f2efe6f90e2598abe14e982b9b775e22c3a0a53`（2026-11-29，见 `upstream.lock`） |
+| 本项目做了什么 | 在 `service/` 里用 Python 包一层适配（ini 生成、进度与日志 JSONL 事件、job-spec 协议），Java 负责任务队列与接口，Vue 负责页面 |
 
-## 技术栈
+## 使用许可
 
-| 层 | 选型 |
+- 本项目自身编写的代码（`backend/`、`frontend/`、`service/` 适配层、`installer/`、`scripts/`、`docs/`）采用 **MIT License**，全文见 [LICENSE](LICENSE)。
+- **本项目的 MIT 许可不包括所使用的上游项目**：[lispringing/SuperStar](https://github.com/lispringing/SuperStar) 未提供 LICENSE 文件，其代码版权归原作者所有，本项目不代为授权。
+- 安装包中包含的上游脚本（`upstream/`、`vendor/upstream/` 及适配调用涉及的上游代码）同样不在 MIT 许可范围内。
+- 分发、商用或再发布安装包前，请自行确认上游的许可条件。
+
+## 功能
+
+- **账号**：增删改查、启停、真实登录检查、读取课程
+- **任务**：课程任务 / 作业任务（填作业链接，可选预览或提交）、批量创建、取消、队列、并发限制
+- **实时**：日志与进度 SSE 推送、历史回放、详情页实时进度条
+- **页面**：总览、账号、任务列表、新建任务、任务详情、设置
+- **安装版**：中文 MSI 向导、可选安装目录、单入口 `SuperStar.exe`、关掉页面后端自动退出
+
+## 安装
+
+1. 到 [Releases](https://github.com/mxr112233/chaoxing-toolkit/releases) 下载 `SuperStar-Setup-1.0.0.msi`
+2. 双击，按中文向导走：选择安装目录 → 安装 → 完成
+   - 默认装到 `%LOCALAPPDATA%\Programs\SuperStar`（不需要管理员权限），向导里可以改到任意目录
+3. 装完从开始菜单或桌面启动 **SuperStar**（或双击安装目录里的 `SuperStar.exe`）
+4. 浏览器自动打开 `http://127.0.0.1:18080/`（端口被占用会自动往后找）
+
+安装包自带 Java 运行时和 Python 3.14，不需要另外装环境。
+
+### 使用流程
+
+1. 打开页面后先到 **账号** 页添加账号（保存后可点「检查登录」）
+2. 到 **新建任务** 选账号和课程，或填作业链接，创建任务
+3. 在 **任务列表** 看状态，点进详情看实时进度和日志
+4. 不想跑了可以在详情页点取消
+
+### 关闭程序
+
+把打开的 SuperStar 页面全部关掉就行：后端会在约 5 秒内把未结束的任务标成「已取消」并退出（页面异常崩溃时靠 30 秒心跳超时兜底）。启动后前 3 分钟内不会触发这个退出判断，避免浏览器还没打开就把自己关了。
+
+### 卸载
+
+Windows「设置 → 应用 → SuperStar → 卸载」。
+
+账号与任务数据在 `%LOCALAPPDATA%\SuperStar`，卸载默认保留；要一起删就手动删掉这个目录。
+
+## 数据与安全
+
+- 数据目录：`%LOCALAPPDATA%\SuperStar`（SQLite 数据库、任务工作目录、日志）
+- 账号密码**明文**存在 SQLite 与任务配置里，这个目录不要外发、不要传到网盘
+- 服务只监听 `127.0.0.1`，没有登录鉴权，不要对公网开放
+- 只处理你有权使用的账号与数据
+
+## 从源码运行
+
+需要 Java 21、Maven、Node.js、Python 3.13+。
+
+```powershell
+mvn -s maven-settings.xml -f backend/pom.xml -B test
+npm --prefix frontend run build
+mvn -s maven-settings.xml -f backend/pom.xml -B -DskipTests package
+```
+
+启动（显式绑定本机回环地址）：
+
+```powershell
+java -jar backend/target/superstar-api-0.0.1-SNAPSHOT.jar --server.address=127.0.0.1 --server.port=18081
+```
+
+浏览器打开 `http://127.0.0.1:18081`。
+
+## 从源码打 MSI
+
+需要 WiX Toolset 3.14（可用解压版，脚本默认找 `D:\WiX-Toolset-3.14`）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-msi.ps1
+```
+
+产物：`dist\SuperStar-Setup-1.0.0.msi`（约 137.6 MB）。
+
+脚本做的四件事：用 `csc` 编译 `SuperStar.exe` 启动器 → `heat` 生成文件清单 → `candle` / `light` 链接 MSI（中文界面，语言包在 `installer\msi\WixUI_zh_cn.wxl`）。
+
+## 目录
+
+| 目录 | 职责 |
 |---|---|
-| 前端 | Vue 3.5 + Vite 5 + TypeScript 5.6 + TailwindCSS 3.4 + daisyUI 4（PWA，`manifest.webmanifest` + service worker） |
-| 后端 | Spring Boot 3.3.5 / JDK 21，Web + Actuator + Validation + JdbcTemplate |
-| 存储 | SQLite（`sqlite-jdbc`）+ MyBatis（SQL 写在 Mapper 注解的文本块里） |
-| 上游驱动 | Python 3.13+ worker 子进程（`service/worker.py`），只用标准库 |
-| 前端构建 | `vue-tsc --noEmit` + Vite；受限环境可退到 `build:sandbox` |
+| `backend/` | Java 21、Spring Boot 3.3.5、SQLite、MyBatis |
+| `frontend/` | Vue 3、TypeScript、Vite、TailwindCSS、daisyUI |
+| `service/` | Python worker、ini 生成、JSONL 事件 |
+| `installer/` | MSI 定义、中文语言包、许可协议、启动器源码 |
+| `scripts/` | `build-msi.ps1`、接口冒烟、预览脚本 |
+| `docs/` | 接口、结构、决策、根因记录 |
 
-## 目录结构
-
-```
-.
-├─ backend/                 Spring Boot 服务（JDK 21）
-│  └─ src/main/java/com/superstar/api/
-│     ├─ account/           账号：领域对象 / mapper / service / dto / web
-│     ├─ job/               任务：队列、状态机、并发规则、job-spec 落盘
-│     ├─ worker/            ProcessBuilder 起 Python、EventTailer 跟事件文件
-│     ├─ sse/               JobEventHub（先订阅后回放，终态关流）
-│     ├─ report/ setting/ system/ store/ config/ common/
-│     └─ resources/application.yml
-├─ frontend/                Vue3 SPA（PWA）
-│  ├─ src/views/            总览 / 账号 / 任务 / 新建任务 / 任务详情 / 设置
-│  └─ scripts/              build.mjs（受限环境降级构建）、gen-icons.mjs、serve-dist.mjs
-├─ service/                 Python 适配层
-│  ├─ worker.py             读 job-spec → 生成 config.ini → 跑上游 → 写 events.jsonl
-│  ├─ events.py             JSONL 事件发射
-│  └─ ini_writer.py         job-spec → config.ini
-├─ scripts/                 fetch-upstream.py（拉上游）/ api-smoke.mjs（接口冒烟）/ preview.mjs（本机预览）
-├─ docs/                    API 契约、后端结构、决策记录、代码风格、开源依赖登记
-├─ upstream.lock            上游仓库 + commit + 归档 sha256
-├─ maven-settings.xml       把本地 Maven 仓库钉在项目内（可选）
-├─ COLLAB.md PLAN.md HANDOFF.md RECON.md   协作约定 / 策划书 / 交接说明 / 上游侦察
-```
-
-运行时目录不进库：`vendor/`（上游代码）、`frontend/node_modules`、`frontend/dist`、`backend/target`、`.tmp/`、`.m2repo/`、`.archive/`。
-
-## 数据与隐私
-
-- 账号密码**明文存 SQLite**（D35）：省掉"密钥和密文放一起"的假安全，代价是数据目录本身就是敏感目录。
-- 数据目录默认放在项目**之外**（Windows `%LOCALAPPDATA%\SuperStar`，其它 `$XDG_DATA_HOME/superstar`），可用 `SUPERSTAR_DATA_DIR` 覆盖；启动时会在里面写一个 `!请先读我-这里存着账号密码.txt`（删了会再写回）。
-- 接口返回体里没有密码字段；密码只走两条路：进库、进 `job-spec.json`。
-- 任务工作目录按任务隔离——上游会把 `cookies.txt`、`cache.json`、`chaoxing.log` 写在 CWD，不隔离就串号。
-- 只用于你本人有权访问的账号；别把数据目录、也别把带账号的后台截图外发。
+`frontend/dist`、`backend/target`、`.tmp/`、`.m2repo/`、`.archive/`、`dist/` 是构建产物或临时目录。
 
 ## 文档
 
-| 文件 | 内容 |
+| 文档 | 用途 |
 |---|---|
-| [`HANDOFF.md`](HANDOFF.md) | 交接说明：当前进度、下一步、环境坑（新会话从这里读） |
-| [`PLAN.md`](PLAN.md) | 策划书：架构、worker 协议、里程碑 |
-| [`COLLAB.md`](COLLAB.md) | 协作约定与硬边界 |
-| [`docs/API.md`](docs/API.md) | 后端接口契约（字段、状态码、错误码表） |
-| [`docs/BACKEND_STRUCTURE.md`](docs/BACKEND_STRUCTURE.md) | 后端包结构 + 一次任务的完整数据流 |
-| [`docs/DECISIONS.md`](docs/DECISIONS.md) | 决策记录（每条带"为什么"和"推翻条件"） |
-| [`docs/CODE_STYLE.md`](docs/CODE_STYLE.md) | 代码风格（不可变 / 显式错误 / 无 Lombok） |
-| [`docs/OPEN_SOURCE.md`](docs/OPEN_SOURCE.md) | 实际生效的开源依赖登记 |
-| [`RECON.md`](RECON.md) | 上游代码侦察报告 |
+| [HANDOFF.md](HANDOFF.md) | 当前进度、验证记录、已知缺口 |
+| [PLAN.md](PLAN.md) | 架构、worker 协议、里程碑 |
+| [COLLAB.md](COLLAB.md) | 协作约定与使用边界 |
+| [docs/API.md](docs/API.md) | 接口契约 |
+| [docs/BACKEND_STRUCTURE.md](docs/BACKEND_STRUCTURE.md) | 后端职责与数据流 |
+| [docs/INSTALLER-ROOT-CAUSE.md](docs/INSTALLER-ROOT-CAUSE.md) | 安装器踩坑根因记录 |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | 技术决策记录 |
+| [docs/OPEN_SOURCE.md](docs/OPEN_SOURCE.md) | 开源依赖登记 |
+
+## 已知限制
+
+- 只提供 Windows x64 安装包
+- 作业任务的批量拉取未交作业（`--all`）模式尚未接入
+- 手机 PWA 未验收
+- 安装向导的维护模式（更改 / 修复 / 删除）与个别异常页仍是英文
+- 上游项目许可证未确认

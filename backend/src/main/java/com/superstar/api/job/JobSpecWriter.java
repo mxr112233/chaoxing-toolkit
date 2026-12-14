@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.superstar.api.account.AccountCredentials;
 import com.superstar.api.common.ApiException;
+import com.superstar.api.config.AppProperties;
 import com.superstar.api.setting.service.SettingsService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -37,10 +38,12 @@ public class JobSpecWriter {
     private final ObjectMapper mapper;
     // 设置项。题库与通知两块从这里取，原样塞进 spec。
     private final SettingsService settings;
+    private final AppProperties properties;
 
-    public JobSpecWriter(ObjectMapper mapper, SettingsService settings) {
+    public JobSpecWriter(ObjectMapper mapper, SettingsService settings, AppProperties properties) {
         this.mapper = mapper;
         this.settings = settings;
+        this.properties = properties;
     }
 
     /**
@@ -51,6 +54,8 @@ public class JobSpecWriter {
         ObjectNode spec = mapper.createObjectNode();
         spec.put("jobId", job.id());
         spec.put("workDir", workDir.toAbsolutePath().toString());
+        spec.put("homeworkEncPath", properties.dataDirPath().resolve("accounts")
+                .resolve(Long.toString(job.accountId())).resolve(".homework_enc.json").toString());
 
         ObjectNode account = spec.putObject("account");
         account.put("username", credentials.username());
@@ -58,6 +63,10 @@ public class JobSpecWriter {
 
         JsonNode options = readOptions(job);
         ObjectNode optionNode = spec.putObject("options");
+        optionNode.put("taskType", options.path("taskType").asText("COURSE"));
+        optionNode.put("submitHomework", options.path("submitHomework").asBoolean(false));
+        optionNode.set("homeworkLinks", options.path("homeworkLinks").isArray()
+                ? options.path("homeworkLinks") : mapper.createArrayNode());
         writeCourseList(optionNode, job.courseList());
         optionNode.put("speed", options.path(OPTION_SPEED).asDouble(1.5));
         // 翻译点：我们叫 chapterJobs，上游 ini 叫 jobs

@@ -9,6 +9,8 @@ import java.util.List;
 import com.superstar.api.account.Account;
 import com.superstar.api.account.AccountCredentials;
 import com.superstar.api.account.AccountProbe;
+import com.superstar.api.account.UpstreamAccountClient;
+import com.superstar.api.account.dto.CourseView;
 import com.superstar.api.account.dto.AccountView;
 import com.superstar.api.account.dto.VerifyOutcome;
 import com.superstar.api.account.mapper.AccountMapper;
@@ -34,13 +36,15 @@ public class AccountService {
     private final AccountMapper accountMapper;
     // 任务表。删账号前查有没有活着的任务、删账号时连带清任务。
     private final JobMapper jobMapper;
-    // 登录校验通道。「测试登录」按钮背后就是它；现在它只会如实回答「没验证」。
+    // 登录校验通道。「测试登录」按钮通过隔离的 Python 适配器执行真实上游登录。
     private final AccountProbe probe;
+    private final UpstreamAccountClient upstream;
 
-    public AccountService(AccountMapper accountMapper, JobMapper jobMapper, AccountProbe probe) {
+    public AccountService(AccountMapper accountMapper, JobMapper jobMapper, AccountProbe probe, UpstreamAccountClient upstream) {
         this.accountMapper = accountMapper;
         this.jobMapper = jobMapper;
         this.probe = probe;
+        this.upstream = upstream;
     }
 
     /** 列表。按添加时间倒序，且永远不含凭证。 */
@@ -114,6 +118,33 @@ public class AccountService {
         return new AccountCredentials(account.username(), account.password());
     }
 
+    /** Reads courses with this account's stored credentials. */
+    public List<CourseView> courses(long id) {
+        AccountCredentials credentials = credentialsOf(id);
+        var result = upstream.invoke(credentials.username(), credentials.password(), "courses");
+        if (!result.path("ok").asBoolean()) {
+            String code = result.path("code").asText("UPSTREAM_ERROR");
+            if ("LOGIN_FAILED".equals(code)) {
+                throw new ApiException(org.springframework.http.HttpStatus.UNAUTHORIZED, code,
+                        result.path("message").asText("学习通登录失败"), result.path("raw").asText(null));
+            }
+            throw ApiException.internal(code, result.path("message").asText("课程读取失败"), result.path("raw").asText(null));
+        }
+        var courses = result.path("courses");
+        if (!courses.isArray()) {
+            throw ApiException.internal("UPSTREAM_INVALID_RESPONSE", "课程列表响应格式异常", null);
+        }
+        return java.util.stream.StreamSupport.stream(courses.spliterator(), false)
+                .map(course -> new CourseView(text(course, "courseId"), text(course, "clazzId"),
+                        text(course, "cpi"), text(course, "title"), text(course, "teacher")))
+                .toList();
+    }
+
+    private static String text(com.fasterxml.jackson.databind.JsonNode node, String field) {
+        var value = node.path(field);
+        return value.isMissingNode() || value.isNull() ? "" : value.asText();
+    }
+
     /** 记一下"最近用过"，只在真正起任务时调。 */
     public void touchLastUsed(long id) {
         accountMapper.touchLastUsed(id, Instant.now());
@@ -121,8 +152,7 @@ public class AccountService {
 
     /**
      * 试探一对账号密码能不能登录。**不写库，不改任何状态**。
-     * 私有：新增账号不校验密码，所以没有"交一对明文去试"的对外入口，
-     * 唯一调用方是 {@link #verifyStored}（明文来自库里解出来的凭证，不出这个类）。
+     * 私有：新增账号不校验密码，登录检查只使用库里保存的凭证。
      */
     private VerifyOutcome verify(String username, String password) {
         requireText(username, "学习通账号");
@@ -132,8 +162,9 @@ public class AccountService {
             case Result.Ok<AccountProbe.ProbeReport> ok ->
                     new VerifyOutcome(true, ok.value().verified(), "OK", ok.value().message(), "");
             case Result.Failed<AccountProbe.ProbeReport> failed ->
-                    // VERIFY_SKIPPED 是"没验证"，放行继续保存；其余是"验证过且失败"
-                    new VerifyOutcome("VERIFY_SKIPPED".equals(failed.code()), false,
+                    // 跳过才代表没有实际执行；登录失败表示确实试过且未通过。
+                    new VerifyOutcome("VERIFY_SKIPPED".equals(failed.code()),
+                            !"VERIFY_SKIPPED".equals(failed.code()),
                             failed.code(), failed.message(), failed.raw());
         };
     }

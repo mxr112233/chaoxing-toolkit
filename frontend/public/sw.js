@@ -1,5 +1,5 @@
 /* 最小 service worker：仅缓存应用外壳，登录/业务请求一律走网络。 */
-const CACHE_NAME = 'cx-shell-v1'
+const CACHE_NAME = 'cx-shell-v2'
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -24,7 +24,7 @@ self.addEventListener('activate', (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))),
+        Promise.all(keys.filter((key) => key.startsWith('cx-shell-') && key !== CACHE_NAME).map((key) => caches.delete(key))),
       )
       .then(() => self.clients.claim()),
   )
@@ -33,7 +33,8 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const request = event.request
   if (request.method !== 'GET') return
-  if (new URL(request.url).origin !== self.location.origin) return
+  const { origin, pathname } = new URL(request.url)
+  if (origin !== self.location.origin || pathname === '/api' || pathname.startsWith('/api/')) return
 
   if (request.mode === 'navigate') {
     event.respondWith(
@@ -48,8 +49,10 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
+  if (!SHELL_ASSETS.includes(pathname) && !pathname.startsWith('/assets/')) return
+
   event.respondWith(
-    caches.match(request).then((cached) => {
+    caches.match(request, { cacheName: CACHE_NAME }).then((cached) => {
       if (cached) return cached
       return fetch(request).then((response) => {
         if (response.ok && response.type === 'basic') {

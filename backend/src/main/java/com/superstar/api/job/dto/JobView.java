@@ -1,6 +1,8 @@
 package com.superstar.api.job.dto;
 
 import java.util.List;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.superstar.api.job.Job;
 import com.superstar.api.job.mapper.JobMapper;
 
@@ -37,26 +39,40 @@ public record JobView(
         // 结束时间（成功/失败/取消都算）。没结束时为 null。
         String finishedAt,
         // Python 进程退出码。从未起来过则为 null；0 = 上游认为成功。
-        Integer exitCode
+        Integer exitCode,
+        // 建任务时选择的章节并发数。旧任务的参数缺失时使用默认值。
+        int chapterJobs
 ) {
+
+    private static final ObjectMapper OPTIONS_MAPPER = new ObjectMapper();
 
     public static JobView of(Job job) {
         return new JobView(job.id(), job.accountId(), null, job.status().name(), job.courseList(), job.progress(),
                 job.currentTask(), job.error(), job.createdAt().toString(),
                 job.startedAt() == null ? null : job.startedAt().toString(),
                 job.finishedAt() == null ? null : job.finishedAt().toString(),
-                job.exitCode());
+                job.exitCode(), chapterJobs(job.optionsJson()));
     }
 
     public static JobView of(JobMapper.JobWithAccount row) {
         return new JobView(row.id(), row.accountId(), row.accountName(), row.status().name(), row.courseList(),
                 row.progress(), row.currentTask(), row.error(), row.createdAt(), row.startedAt(),
-                row.finishedAt(), row.exitCode());
+                row.finishedAt(), row.exitCode(), chapterJobs(row.optionsJson()));
+    }
+
+    private static int chapterJobs(String optionsJson) {
+        try {
+            JsonNode value = OPTIONS_MAPPER.readTree(optionsJson).path("chapterJobs");
+            int count = value.asInt(4);
+            return count >= 1 && count <= 8 ? count : 4;
+        } catch (Exception ignored) {
+            return 4;
+        }
     }
 
     /** 补上账号名（列表里已经带了，单个任务查询时会补一次）。 */
     public JobView withAccountName(String name) {
         return new JobView(id, accountId, name, status, courseList, progress, currentTask, error,
-                createdAt, startedAt, finishedAt, exitCode);
+                createdAt, startedAt, finishedAt, exitCode, chapterJobs);
     }
 }

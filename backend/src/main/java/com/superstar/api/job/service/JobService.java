@@ -76,7 +76,13 @@ public class JobService {
      */
     @Transactional
     public List<JobView> create(CreateJobRequest request) {
+        String taskType = request.taskType() == null ? "COURSE" : request.taskType().trim().toUpperCase();
+        if (!taskType.equals("COURSE") && !taskType.equals("HOMEWORK")) {
+            throw ApiException.badRequest("INVALID_TASK_TYPE", "任务类型仅支持 COURSE 或 HOMEWORK");
+        }
         List<String> courses = normaliseCourses(request.courseList());
+        List<String> homeworkLinks = taskType.equals("HOMEWORK")
+                ? normaliseHomeworkLinks(request.homeworkLinks()) : List.of();
         int chapterJobs = Optional.ofNullable(request.chapterJobs())
                 .orElseGet(() -> settings.number("defaultChapterJobs", 4));
         double speed = Optional.ofNullable(request.speed())
@@ -90,7 +96,8 @@ public class JobService {
         List<Long> accountIds = new ArrayList<>(new LinkedHashSet<>(request.accountIds()));
         List<Account> targets = accountIds.stream().map(this::requireUsableAccount).toList();
 
-        String optionsJson = writeOptions(chapterJobs, speed, notopenAction);
+        String optionsJson = writeOptions(chapterJobs, speed, notopenAction, taskType,
+                homeworkLinks, Boolean.TRUE.equals(request.submitHomework()));
         Instant now = Instant.now();
         List<JobView> created = new ArrayList<>();
         for (Account account : targets) {
@@ -158,6 +165,29 @@ public class JobService {
         return get(id);
     }
 
+    /**
+     * 关页面退出前调用：把所有未结束的任务取消掉。
+     *
+     * 用户关掉页面就是要关程序，不该留着后台任务继续跑（已确认的产品选择）。
+     * 单个取消失败不影响其他，最后返回成功取消的数量。
+     */
+    public int cancelAllActive() {
+        List<Job> active = jobMapper.find(null, LIST_LIMIT_MAX);
+        int cancelled = 0;
+        for (Job job : active) {
+            if (job.status().isTerminal()) {
+                continue;
+            }
+            try {
+                cancel(job.id());
+                cancelled++;
+            } catch (RuntimeException e) {
+                log.warn("退出前取消任务 {} 失败：{}", job.id(), e.getMessage());
+            }
+        }
+        return cancelled;
+    }
+
     /** 服务启动时调用：上次没跑完的任务永远等不到结果了，统一收成失败，别让它们挂在 RUNNING。 */
     public int failInterrupted() {
         int affected = jobMapper.failAllActive("服务重启，这个任务被中断了", Instant.now());
@@ -197,12 +227,25 @@ public class JobService {
         }
     }
 
-    private String writeOptions(int chapterJobs, double speed, String notopenAction) {
+    private String writeOptions(int chapterJobs, double speed, String notopenAction,
+                                String taskType, List<String> homeworkLinks, boolean submitHomework) {
         ObjectNode options = mapper.createObjectNode();
+        options.put("taskType", taskType);
+        options.put("submitHomework", submitHomework);
+        options.set("homeworkLinks", mapper.valueToTree(homeworkLinks));
         options.put("chapterJobs", chapterJobs);
         options.put("speed", speed);
         options.put("notopenAction", notopenAction);
         return options.toString();
+    }
+
+    private List<String> normaliseHomeworkLinks(List<String> raw) {
+        List<String> links = raw == null ? List.of() : raw.stream().map(String::trim)
+                .filter(value -> !value.isEmpty()).distinct().toList();
+        if (links.stream().anyMatch(link -> !(link.startsWith("https://") || link.startsWith("http://")))) {
+            throw ApiException.badRequest("INVALID_HOMEWORK_LINK", "作业链接必须以 http:// 或 https:// 开头");
+        }
+        return links;
     }
 
     private String newJobId() {

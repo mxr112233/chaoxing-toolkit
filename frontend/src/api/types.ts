@@ -71,6 +71,15 @@ export interface VerifyOutcome {
   raw: string
 }
 
+/** A course available to a stored account. */
+export interface Course {
+  courseId: string
+  clazzId: string
+  cpi: string
+  title: string
+  teacher: string
+}
+
 /** 建任务的请求体。**一个账号一条任务**：传 3 个账号会建 3 条任务。 */
 export interface CreateJobRequest {
   /** 要跑哪些账号（账号 id）。任何一个账号已有任务在跑都会整体拒绝（409 ACCOUNT_BUSY）。 */
@@ -83,6 +92,9 @@ export interface CreateJobRequest {
   speed?: number
   /** 章节没开放时怎么办：retry=重试（默认）/ continue=跳过。 */
   notopenAction?: 'retry' | 'continue'
+  taskType?: 'COURSE' | 'HOMEWORK'
+  homeworkLinks?: string[]
+  submitHomework?: boolean
 }
 
 /** 任务状态。前两个不是终态，后三个是。 */
@@ -114,6 +126,8 @@ export interface Job {
   finishedAt: string | null
   /** Python 进程退出码。从未起来过是 null；0 = 上游认为成功。 */
   exitCode: number | null
+  /** 建任务时选择的章节并发数。 */
+  chapterJobs: number
 }
 
 /** 总览页一次拿全（`GET /api/overview`）。四个数字由后端算好，前端不要再 filter 列表。 */

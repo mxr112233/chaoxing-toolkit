@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  中文界面字符串。Culture 写成 en-us 是有意的：
+  WixUIExtension 只内置 en-us 一套字符串，用 -loc 覆盖同名 Id 就能把界面换成中文，
+  又不必补齐 Error0…Error1938 那 500 多条错误文案（缺一条 light 就会报未定义变量）。
+-->
+<WixLocalization Culture="en-us" Codepage="936" xmlns="http://schemas.microsoft.com/wix/2006/localization">
+  <String Id="WixUIBack">&amp;上一步</String>
+  <String Id="WixUINext">&amp;下一步</String>
+  <String Id="WixUICancel">取消</String>
+  <String Id="WixUIFinish">&amp;完成</String>
+  <String Id="WixUIOK">确定</String>
+  <String Id="WixUIYes">&amp;是</String>
+  <String Id="WixUINo">&amp;否</String>
+  <String Id="WixUIRetry">&amp;重试</String>
+  <String Id="WixUIIgnore">&amp;忽略</String>
+  <String Id="WixUIPrint">&amp;打印</String>
+
+  <String Id="WelcomeDlgTitle">{\WixUI_Font_Title}欢迎使用 [ProductName] 安装向导</String>
+  <String Id="WelcomeDlgDescription">安装向导将把 [ProductName] 安装到这台电脑上。点击“下一步”继续，或点击“取消”退出。</String>
+  <String Id="WelcomeDlg_Title">[ProductName] 安装向导</String>
+
+  <String Id="WelcomeEulaDlgTitle">{\WixUI_Font_Title}欢迎使用 [ProductName] 安装向导</String>
+  <String Id="WelcomeEulaDlgInstall">&amp;安装(&amp;I)</String>
+  <String Id="WelcomeEulaDlgLicenseAcceptedCheckBox">我接受许可协议中的条款(&amp;A)</String>
+  <String Id="WelcomeEulaDlg_Title">[ProductName] 安装向导</String>
+
+  <String Id="LicenseAgreementDlgTitle">{\WixUI_Font_Title}最终用户许可协议</String>
+  <String Id="LicenseAgreementDlgDescription">请仔细阅读下面的许可协议</String>
+  <String Id="LicenseAgreementDlgLicenseAcceptedCheckBox">我接受许可协议中的条款(&amp;A)</String>
+  <String Id="LicenseAgreementDlg_Title">[ProductName] 许可协议</String>
+
+  <String Id="InstallDirDlgTitle">{\WixUI_Font_Title}选择安装位置</String>
+  <String Id="InstallDirDlgDescription">点击“下一步”装到默认目录，或点击“更改”换到别的目录。</String>
+  <String Id="InstallDirDlgChange">&amp;更改(&amp;C)…</String>
+  <String Id="InstallDirDlgFolderLabel">安装到：</String>
+  <String Id="InstallDirDlg_Title">[ProductName] 安装位置</String>
+
+  <String Id="BrowseDlgTitle">{\WixUI_Font_Title}更改目标文件夹</String>
+  <String Id="BrowseDlgDescription">浏览到要安装的文件夹，然后点击“确定”。</String>
+  <String Id="BrowseDlgPathLabel">文件夹名称：</String>
+  <String Id="BrowseDlgNewFolder">新建文件夹(&amp;N)…</String>
+  <String Id="BrowseDlgComboLabel">查找范围(&amp;I)：</String>
+  <String Id="BrowseDlg_Title">[ProductName] 更改文件夹</String>
+
+  <String Id="VerifyReadyDlgInstallTitle">{\WixUI_Font_Title}准备安装 [ProductName]</String>
+  <String Id="VerifyReadyDlgInstallText">点击“安装”开始安装。如果要检查或更改设置，点击“上一步”。</String>
+  <String Id="VerifyReadyDlgInstall">安装(&amp;I)</String>
+  <String Id="VerifyReadyDlg_Title">[ProductName] 准备安装</String>
+
+  <String Id="ProgressDlgTitleInstalling">{\WixUI_Font_Title}正在安装 [ProductName]</String>
+  <String Id="ProgressDlgTextInstalling">请稍候，安装向导正在安装 [ProductName]。</String>
+  <String Id="ProgressDlgStatusLabel">状态：</String>
+  <String Id="ProgressDlg_Title">[ProductName] 正在安装</String>
+
+  <String Id="ExitDialogTitle">{\WixUI_Font_Title}已完成 [ProductName] 安装向导</String>
+  <String Id="ExitDialogDescription">点击“完成”关闭安装向导。</String>
+  <String Id="ExitDialog_Title">[ProductName] 安装完成</String>
+
+  <String Id="CancelDlgText">确定要取消 [ProductName] 的安装吗？</String>
+  <String Id="CancelDlg_Title">[ProductName] 取消安装</String>
+
+  <String Id="FatalErrorTitle">[ProductName] 安装向导被中断</String>
+  <String Id="FatalErrorDescription1">[ProductName] 安装未能完成。</String>
+  <String Id="FatalErrorDescription2">请关闭所有正在运行的程序后重新安装，或联系技术支持。</String>
+  <String Id="FatalError_Title">[ProductName] 安装中断</String>
+
+  <String Id="UserExitTitle">[ProductName] 安装向导被取消</String>
+  <String Id="UserExitDescription1">[ProductName] 安装已取消，系统没有被修改。</String>
+  <String Id="UserExitDescription2">点击“完成”关闭安装向导。</String>
+  <String Id="UserExit_Title">[ProductName] 安装已取消</String>
+
+  <String Id="PrepareDlgTitle">{\WixUI_Font_Title}正在准备 [ProductName] 安装向导</String>
+  <String Id="PrepareDlgDescription">请稍候，安装向导正在准备。</String>
+  <String Id="PrepareDlg_Title">[ProductName] 安装向导</String>
+
+  <String Id="MaintenanceWelcomeDlgTitle">{\WixUI_Font_Title}欢迎使用 [ProductName] 维护向导</String>
+  <String Id="MaintenanceWelcomeDlgDescription">安装向导允许你修复或删除 [ProductName]。</String>
+  <String Id="MaintenanceWelcomeDlg_Title">[ProductName] 维护向导</String>
+
+  <String Id="MaintenanceTypeDlgTitle">{\WixUI_Font_Title}修改、修复或删除安装</String>
+  <String Id="MaintenanceTypeDlgDescription">选择要对 [ProductName] 执行的操作。</String>
+  <String Id="MaintenanceTypeDlgChangeButton">{\WixUI_Font_Emphasized}修改</String>
+  <String Id="MaintenanceTypeDlgRepairButton">{\WixUI_Font_Emphasized}修复</String>
+  <String Id="MaintenanceTypeDlgRemoveButton">{\WixUI_Font_Emphasized}删除</String>
+  <String Id="MaintenanceTypeDlgChangeText">更改安装内容。</String>
+  <String Id="MaintenanceTypeDlgRepairText">重新安装已安装的部分。</String>
+  <String Id="MaintenanceTypeDlgRemoveText">从这台电脑上删除 [ProductName]。</String>
+  <String Id="MaintenanceTypeDlg_Title">[ProductName] 维护</String>
+
+  <String Id="ProgressDlgTextChanging">请稍候，安装向导正在更改 [ProductName]。</String>
+  <String Id="ProgressDlgTextRepairing">请稍候，安装向导正在修复 [ProductName]。</String>
+  <String Id="ProgressDlgTextRemoving">请稍候，安装向导正在删除 [ProductName]。</String>
+  <String Id="ProgressDlgTextUpdating">请稍候，安装向导正在更新 [ProductName]。</String>
+  <String Id="ProgressDlgTitleChanging">{\WixUI_Font_Title}正在更改 [ProductName]</String>
+  <String Id="ProgressDlgTitleRepairing">{\WixUI_Font_Title}正在修复 [ProductName]</String>
+  <String Id="ProgressDlgTitleRemoving">{\WixUI_Font_Title}正在删除 [ProductName]</String>
+  <String Id="ProgressDlgTitleUpdating">{\WixUI_Font_Title}正在更新 [ProductName]</String>
+  <String Id="ProgressDlgProgressBar">安装进度</String>
+
+  <String Id="DiskCostDlgDescription">安装所选功能需要的磁盘空间。</String>
+  <String Id="DiskCostDlgText">高亮的驱动器没有足够空间。你可以删掉其中一些文件、少选一些功能，或换一个目标磁盘。</String>
+
+  <String Id="FilesInUseText">以下程序正在使用需要更新的文件。请关闭这些程序，然后点击“重试”继续，或点击“退出”结束安装。</String>
+  <String Id="MsiRMFilesInUseDescription">有些需要更新的文件正在被使用。</String>
+  <String Id="MsiRMFilesInUseText">以下程序正在使用需要更新的文件。你可以让安装向导关闭它们并尝试重启，或稍后重启电脑。</String>
+
+  <String Id="OutOfDiskDlgDescription">目标磁盘没有足够空间。</String>
+  <String Id="OutOfDiskDlgText">请释放一些空间或换一个目标磁盘，然后重试。</String>
+  <String Id="OutOfRbDiskDlgDescription">目标磁盘没有足够空间。</String>
+  <String Id="OutOfRbDiskDlgText">请释放一些空间或换一个目标磁盘，然后重试。</String>
+  <String Id="OutOfRbDiskDlgText2">注意：关闭系统还原可以腾出一部分空间。</String>
+
+  <String Id="ProgressTextCostInitialize">正在计算磁盘空间</String>
+  <String Id="ProgressTextCostFinalize">正在计算所需空间</String>
+  <String Id="ProgressTextInstallValidate">正在校验安装</String>
+  <String Id="ProgressTextProcessComponents">正在处理组件</String>
+  <String Id="ProgressTextInstallFiles">正在复制新文件：[1]</String>
+  <String Id="ProgressTextCreateShortcuts">正在创建快捷方式：[1]</String>
+  <String Id="ProgressTextWriteRegistryValues">正在写入注册表值：[1]</String>
+  <String Id="ProgressTextRegisterUser">正在注册用户</String>
+  <String Id="ProgressTextRegisterProduct">正在注册产品</String>
+  <String Id="ProgressTextPublishFeatures">正在发布功能</String>
+  <String Id="ProgressTextPublishProduct">正在发布产品</String>
+  <String Id="ProgressTextRemoveExistingProducts">正在移除旧版本</String>
+  <String Id="ProgressTextRemoveFiles">正在删除文件：[1]</String>
+  <String Id="ProgressTextRemoveRegistryValues">正在删除注册表值：[1]</String>
+  <String Id="ProgressTextRemoveShortcuts">正在删除快捷方式：[1]</String>
+  <String Id="ProgressTextUnpublishFeatures">正在取消发布功能</String>
+  <String Id="ProgressTextRollback">正在回滚</String>
+  <String Id="ProgressTextRollbackCleanup">正在清理回滚信息</String>
+
+  <String Id="DiskCostDlg_Title">[ProductName] 磁盘空间</String>
+  <String Id="ErrorDlg_Title">[ProductName] 安装向导</String>
+  <String Id="MsiRMFilesInUse_Title">[ProductName] 文件占用</String>
+  <String Id="ResumeDlg_Title">[ProductName] 安装向导</String>
+  <String Id="WaitForCostingDlg_Title">[ProductName] 安装向导</String>
+  <String Id="OutOfDiskDlg_Title">[ProductName] 磁盘空间不足</String>
+  <String Id="OutOfRbDiskDlg_Title">[ProductName] 磁盘空间不足</String>
+  <String Id="InvalidDirDlg_Title">[ProductName] 安装位置无效</String>
+  <String Id="PatchDescription">安装向导将更新这台电脑上的 [ProductName]。点击“下一步”继续，或点击“取消”退出。</String>
+
+  <String Id="FilesInUseTitle">{\WixUI_Font_Title}正在使用中的文件</String>
+  <String Id="FilesInUseDescription">以下程序正在使用需要更新的文件。你可以让安装向导关闭这些程序，也可以手动关闭后点击“重试”。</String>
+  <String Id="FilesInUseExit">退出(&amp;X)</String>
+  <String Id="FilesInUse_Title">[ProductName] 文件占用</String>
+</WixLocalization>

@@ -83,7 +83,15 @@ public interface JobMapper {
         return countActiveJobs(accountId) > 0;
     }
 
-    @Update("UPDATE job SET status = 'RUNNING', started_at = #{at}, progress = 0, error = NULL WHERE id = #{id}")
+    /**
+     * QUEUED → RUNNING，**带条件**（CAS）：只有当前还是 QUEUED 才改得动。
+     *
+     * 为什么不是无条件 UPDATE：用户点取消和这里抢同一个任务时，取消会先把状态写成
+     * CANCELLED，无条件 UPDATE 会把它覆回 RUNNING，任务就又"活"过来了。
+     * 返回 0 = 这一行已经不是 QUEUED（被取消或被删），调用方应当放弃执行。
+     */
+    @Update("UPDATE job SET status = 'RUNNING', started_at = #{at}, progress = 0, error = NULL "
+            + "WHERE id = #{id} AND status = 'QUEUED'")
     int markStarted(@Param("id") String id, @Param("at") Instant at);
 
     @Update("UPDATE job SET status = #{status}, finished_at = #{at}, exit_code = #{exitCode}, error = #{error} "
@@ -123,7 +131,7 @@ public interface JobMapper {
     }
 
     /** 回放用：按 seq 升序取这个任务的历史事件原文。 */
-    @Select("SELECT raw FROM job_event WHERE job_id = #{jobId} ORDER BY seq ASC LIMIT #{limit}")
+    @Select("SELECT raw FROM (SELECT raw, seq FROM job_event WHERE job_id = #{jobId} ORDER BY seq DESC LIMIT #{limit}) ORDER BY seq ASC")
     List<String> findEventRaw(@Param("jobId") String jobId, @Param("limit") int limit);
 
     /** 删账号时先删事件（子表），否则任务删了事件成孤儿。 */
@@ -152,7 +160,7 @@ public interface JobMapper {
     /** 任务列表（带账号名），按创建时间倒序。 */
     @Select("""
             <script>
-            SELECT j.id, j.account_id, a.name AS account_name, j.status, j.course_list, j.progress,
+            SELECT j.id, j.account_id, a.name AS account_name, j.status, j.course_list, j.options_json, j.progress,
                    j.current_task, j.error, j.exit_code, j.created_at, j.started_at, j.finished_at
             FROM job j LEFT JOIN account a ON a.id = j.account_id
             <where>
@@ -165,7 +173,7 @@ public interface JobMapper {
 
     /** 最近结束的（成功/失败/取消），按结束时间倒序。 */
     @Select("""
-            SELECT j.id, j.account_id, a.name AS account_name, j.status, j.course_list, j.progress,
+            SELECT j.id, j.account_id, a.name AS account_name, j.status, j.course_list, j.options_json, j.progress,
                    j.current_task, j.error, j.exit_code, j.created_at, j.started_at, j.finished_at
             FROM job j LEFT JOIN account a ON a.id = j.account_id
             WHERE j.status IN ('SUCCESS', 'FAILED', 'CANCELLED')
@@ -184,6 +192,8 @@ public interface JobMapper {
             long accountId,
             // 账号名；null = 账号已被删除。
             String accountName,
+            // 创建任务时的参数，用于展示实际并发数。
+            String optionsJson,
             // 任务状态。
             JobStatus status,
             // 这次要刷的课程 id。
