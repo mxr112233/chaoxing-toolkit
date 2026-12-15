@@ -1,7 +1,7 @@
 # 超星小工具（SuperStar）
 
 ![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey)
-![Version](https://img.shields.io/badge/version-1.0.1-blue)
+![Version](https://img.shields.io/badge/version-1.0.2-blue)
 ![Installer](https://img.shields.io/badge/installer-MSI-4B8BBE)
 ![Java](https://img.shields.io/badge/Java-21-orange)
 ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.3.5-6DB33F)
@@ -41,7 +41,7 @@
 
 ## 安装
 
-1. 到 [Releases](https://github.com/mxr112233/chaoxing-toolkit/releases) 下载 `SuperStar-Setup-1.0.1.msi`
+1. 到 [Releases](https://github.com/mxr112233/chaoxing-toolkit/releases) 下载 `SuperStar-Setup-1.0.2.msi`
 2. 双击，按中文向导走：选择安装目录 → 安装 → 完成
    - 默认按当前用户装到 `%LOCALAPPDATA%\Programs\SuperStar`（不需要管理员权限）；以管理员权限安装时落到 `C:\Program Files\SuperStar`，向导里也可以改到任意目录
    - 安装目录根目录只有 `SuperStar.exe`，Java / Python / 脚本 / 上游等运行文件全部在 `app\` 子目录
@@ -73,7 +73,7 @@ Windows「设置 → 应用 → SuperStar → 卸载」。
 使用过程中遇到问题，请到项目仓库的 [Issues](https://github.com/mxr112233/chaoxing-toolkit/issues) 提交，并尽可能附上日志或操作过程：
 
 - 做了什么操作、期望什么结果、实际发生了什么（能稳定复现的步骤最好）
-- 安装包版本（如 1.0.1）与 Windows 版本
+- 安装包版本（如 1.0.2）与 Windows 版本
 - 相关日志（都在 `%LOCALAPPDATA%\SuperStar` 下）：
   - `launcher.log`：启动器日志
   - `application.log`：后端日志
@@ -115,7 +115,7 @@ java -jar backend/target/superstar-api-0.0.1-SNAPSHOT.jar --server.address=127.0
 powershell -ExecutionPolicy Bypass -File scripts\build-msi.ps1
 ```
 
-产物：`dist\SuperStar-Setup-1.0.1.msi`（约 138 MB）。
+产物：`dist\SuperStar-Setup-1.0.2.msi`（约 138 MB）。
 
 脚本做的五件事：用 `csc` 编译 `SuperStar.exe` 启动器（图标来自 `installer\launcher\SuperStar.ico`，可用 `scripts\make-launcher-icon.ps1` 从 `frontend/public/icons/icon-512.png` 重新生成）→ 把镜像里除启动器外的全部内容放进 `app\` 组装安装布局（根目录只留 `SuperStar.exe`）→ `heat` 生成文件清单 → `candle` / `light` 链接 MSI（中文界面，语言包在 `installer\msi\WixUI_zh_cn.wxl`）。
 

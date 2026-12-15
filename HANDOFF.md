@@ -87,3 +87,19 @@ backend/target/surefire-reports 中仍可能有已删除的 CredentialCipherTest
 - 22:39 更新：把 22:30 构建的 `app.jar`（D39 后台标签页会话修复，42515298 字节）放进镜像重打 MSI（137.8 MB），在旧构建的 per-machine 安装上覆盖安装验证通过（退出码 0，启动器健康检查 UP、首页 200）；本机已装此次构建。
 - 22:48 更新：换新图标后重打——`installer\launcher\SuperStar.ico`（199961 字节，7 个尺寸，来源 `scripts\app-icon.jpg` → `scripts\make-app-icons.py` → `make-launcher-icon.ps1`）内嵌进启动器（`SuperStar.exe` 208896 字节）；`app.jar` 换成 22:45 构建（42983193 字节，含新 favicon/PWA 图标）；MSI 138.3 MB，per-machine 覆盖安装验证通过（退出码 0、快捷方式在、启动器健康检查 UP）。
 - 22:58 发布准备：版本号升到 1.0.1（`main.wxs` ProductVersion 1.0.1.0、`license.rtf`、`build-msi.ps1` 默认 `Version`、README）；README 新增「反馈问题」章节；构建 `dist\SuperStar-Setup-1.0.1.msi`（138.3 MB，SHA256 23C344284C845BF19204BE9A0DF2E634098814A52E4CAE09592B917ACBB6E630），已从 1.0.0 覆盖升级验证通过（ARP 显示 1.0.1.0，旧 ProductCode `{6C06F902-…}` 被替换为 `{BC0FC125-…}`）。待审核后提交 PR 并建 v1.0.1 release。
+
+## 2026-12-15 任务约 5 分钟后日志/进度停滞修复（v1.0.2）
+
+- 现象：用户反馈任务启动约 5 分钟后，详情页日志停止滚动、进度条停止前进，不确定后端任务是否被暂停。
+- 根因：`JobEventHub.publishRaw` 在 `EventTailer` 线程上同步调用 `SseEmitter.send`。Chromium 把隐藏约 5 分钟的后台标签页冻结后，页面不再读取 SSE 连接，TCP 背压让 `send` 阻塞；tailer 线程卡住后不再读 `events.jsonl`、`job_event` 不落库、`job.progress` 停更、同一任务的其他页面也收不到事件，worker 退出后终态行同样读不到，任务会一直停在 RUNNING（Python 任务本身仍在跑）。详见 docs/DECISIONS.md D41。
+- 复现：本地探针用原生 TCP 连上 SSE 后暂停读取模拟冻结页面，假上游每秒写日志+进度。旧 JAR：`dbEvents` 停在 904、另一个正常读取的 SSE 客户端停在 889 条，而 `events.jsonl` 继续涨到 12003 行，任务停在 RUNNING；修复后同一探针：事件持续落库到 12005、健康订阅者持续收到事件、任务 16 秒正常 SUCCESS，新订阅者回放 500 条含终态。
+- 改动：
+  - `JobEventHub`：每个订阅者一个有界队列（1024 帧）+ 独立守护发送线程；publish / complete / abort 只做非阻塞入队；队列堆满的慢订阅者被断开，EventSource 重连后通过历史回放补齐；历史回放与实时登记在同一把锁内，顺序 connected → 历史 → 实时 → 终态。
+  - `JobController.events`：订阅改为 `hub.subscribe(id, replay)`，不再在请求线程直接写 emitter。
+  - `JobDetailView.vue`：收到终态事件主动关闭 EventSource；`visibilitychange` 切回可见 / `pageshow` 从 bfcache 恢复时刷新任务状态并重连事件流，重置 `now` 计时。
+  - 新增 `JobEventHubTest` 4 项（publish 非阻塞 + 慢订阅者驱逐、健康订阅者不受影响、回放与实时顺序、满队列 complete 不阻塞）。
+- 验证：Maven 23/23；`npm run build`（vue-tsc + vite build）通过；`mvn clean package` 生成 JAR 41,938,718 字节（SHA256 7B7F7275BC28526BC57080AA8AAD3CF9C9427EEA5D641174C426BF5741173FBF），并清掉 target/classes/static 中历次构建残留的旧 hash chunk，JAR 只含当前前端产物。
+- 打包：`.tmp/package-stage` 更新 app.jar 并移除残留的 `runtime/port.txt`、`service/__pycache__` 后，`scripts/build-msi.ps1` 构建 `dist/SuperStar-Setup-1.0.2.msi`（144,045,369 字节 / 137.4 MB，SHA256 92F6B6DDC121423D1617DE7C31BB73CA01AC1BA207B4AACFBCF16EFF8136E4FE）。
+- 安装包实测（默认 per-user 静默安装到 `%LOCALAPPDATA%\Programs\SuperStar`）：根目录仅 `SuperStar.exe` + `app\`，不含 port.txt，JAR 哈希与构建产物一致，ARP 显示 1.0.2.0（ProductCode {8282BC05-2FC8-44FF-87FF-B999D08ED4BB}），桌面与开始菜单快捷方式存在；启动器 `--no-browser --silent` 退出码 0、`/actuator/health` UP、首页 200、页面引用 `JobDetailView-DOCgl62I.js`（含 visibilitychange/pageshow 新逻辑）、`/api/meta` 指向隔离测试数据目录、账号新增/列表 201/200；安装版 `app\python.exe app\service\tests\run_checks.py` 7/7；隔离参数下实测可见会话心跳保活 5 秒、`session-ttl-seconds=2` 时隐藏会话存活 8 秒、`close` 后数秒内退出码 0；安装版 `app\runtime\bin\java.exe` + `app.jar` 跑暂停读取探针通过（事件持续落库、任务 SUCCESS、新订阅者回放 500 条含终态）。
+- 清理：测试后已静默卸载 1.0.2（ARP / 注册表 / 快捷方式已移除），并手工删除 MSI 卸载不会删的运行时残留（`app\runtime\port.txt`、run_checks 的 `app\.tmp\checks`、空目录）与全部测试数据；`%LOCALAPPDATA%\SuperStar` 原有用户数据未改动，无残留进程。已知未改：卸载器不自动清理运行时生成的 `app\runtime\port.txt`（启动器写出的未跟踪文件），需要时可后续在 WiX 里加 RemoveFile。
+- 发布：PR 合并到 main 后打 tag `v1.0.2`，创建 Release 并上传 `SuperStar-Setup-1.0.2.msi`。
