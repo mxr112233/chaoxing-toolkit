@@ -57,6 +57,9 @@ const cancelling = ref(false)
 
 let logSeq = 0
 let unsubscribe: (() => void) | null = null
+/** 页面切到过后台：浏览器会把后台标签页的定时器和渲染冻结（Chromium 约 5 分钟），
+ * 回来后要主动对一次后端状态并重连事件流，把冻结期间漏掉的日志/进度补回来。 */
+let wasHidden = false
 /** 后端"先订阅、再回放"会在连接初期重复一小段事件。
  * 以最高已处理 seq 为水位，避免长期任务保存无限增长的 seq 集合。 */
 let highestSeq = 0
@@ -181,6 +184,8 @@ function onEvent(event: JobEvent) {
     case 'job.finished':
       status.value = 'SUCCESS'
       pushLog('事件', '任务已完成', 'text-success', event.ts)
+      // 终态事件是最后一条：收到就关掉 EventSource，否则服务端关流后浏览器会自动重连、反复回放
+      closeStream()
       void refresh()
       return
     case 'job.failed': {
@@ -193,6 +198,7 @@ function onEvent(event: JobEvent) {
         cancelled ? 'text-warning' : 'text-error',
         event.ts,
       )
+      closeStream()
       void refresh()
       return
     }
@@ -214,10 +220,52 @@ async function load() {
 /** 终态事件本身不带结束时间，再查一次才能把 finishedAt 与 error 显示准。 */
 async function refresh() {
   try {
-    job.value = await jobsApi.get(jobId)
+    const data = await jobsApi.get(jobId)
+    job.value = data
+    status.value = data.status
   } catch {
     // 已经拿到"结束"这个结论了，补查失败不该把页面弄成错误态
   }
+}
+
+/** 关掉当前 SSE 连接（页面卸载、收到终态、重连前都走这里）。 */
+function closeStream() {
+  unsubscribe?.()
+  unsubscribe = null
+}
+
+/** 建立事件流：先回放历史，再接收实时事件。切回前台时重建一次，保证后台冻结期间的进度能补齐。 */
+function connectStream() {
+  closeStream()
+  unsubscribe = subscribeJobEvents(jobId, {
+    onEvent,
+    onOpen: () => { streamNote.value = '' },
+    onError: (message) => {
+      streamNote.value = message
+    },
+  })
+}
+
+/** 切到后台只记个标记；切回前台立刻刷新任务状态并重连事件流。 */
+function onVisibilityChange() {
+  if (document.visibilityState === 'hidden') {
+    wasHidden = true
+    return
+  }
+  if (!wasHidden) return
+  wasHidden = false
+  now.value = Date.now()
+  // 重连后的历史回放会带回最新进度事件和终态事件；先查一次任务行，状态不怕晚
+  void refresh()
+  if (!terminal.value) connectStream()
+}
+
+/** 从 bfcache 恢复时也补一次（此时不会触发 visibilitychange）。 */
+function onPageShow(event: PageTransitionEvent) {
+  if (!event.persisted) return
+  now.value = Date.now()
+  void refresh()
+  if (!terminal.value) connectStream()
 }
 
 async function confirmCancel() {
@@ -263,13 +311,9 @@ onMounted(() => {
   }
   void load()
   // 连上后回放历史事件，再接收实时事件；页面卸载时关闭连接。
-  unsubscribe = subscribeJobEvents(jobId, {
-    onEvent,
-    onOpen: () => { streamNote.value = '' },
-    onError: (message) => {
-      streamNote.value = message
-    },
-  })
+  connectStream()
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  window.addEventListener('pageshow', onPageShow)
 })
 
 // 不退订会漏内存：那条事件流连接还挂在 window 上，组件销毁后它继续往里塞数据
@@ -279,8 +323,9 @@ onUnmounted(() => {
   resizeObserver = null
   logContent = null
   if (scrollFrame) cancelAnimationFrame(scrollFrame)
-  unsubscribe?.()
-  unsubscribe = null
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  window.removeEventListener('pageshow', onPageShow)
+  closeStream()
 })
 </script>
 

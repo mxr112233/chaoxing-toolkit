@@ -3,7 +3,7 @@ param(
     [string]$StageDir,
     [string]$OutDir,
     [string]$WixBin = 'D:\WiX-Toolset-3.14\tools',
-    [string]$Version = '1.0.1'
+    [string]$Version = '1.0.2'
 )
 
 $ErrorActionPreference = 'Stop'

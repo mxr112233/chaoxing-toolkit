@@ -1,8 +1,6 @@
 package com.superstar.api.job.web;
 
 import jakarta.validation.Valid;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -26,15 +24,12 @@ import com.superstar.api.sse.JobEventHub;
 /**
  * 任务相关接口，含实时事件流。
  *
- * 事件流这块有一处刻意的顺序：**先订阅、再回放**。
- * 反过来做的话，回放和订阅之间产生的事件会凭空消失；先订阅最坏只是收到一条重复的，
- * 前端按 seq 去一下重就行。
+ * 事件流的顺序：**先订阅并回放、再收实时**。回放与登记订阅在 JobEventHub 的同一把锁内完成，
+ * 回放读到的历史与之后的实时事件之间不会漏；最坏只是多一条重复的，前端按 seq 去重即可。
  */
 @RestController
 @RequestMapping("/api/jobs")
 public class JobController {
-
-    private static final Logger log = LoggerFactory.getLogger(JobController.class);
 
     /** 单个任务的历史事件最多回放这么多条。再多就该去翻文件了，浏览器也顶不住。 */
     private static final int REPLAY_LIMIT = 500;
@@ -81,34 +76,16 @@ public class JobController {
      * 实时事件流（SSE）。数据体是 text/plain 的一行 JSON，内容就是 worker 写的原文，
      * 前端拿到后自己 JSON.parse——后端不做二次加工，避免"日志被改写"这类扯不清的问题。
      *
-     * 先回放历史再转实时：用户刷新页面时不该看到一个空白的日志框。
+     * 连接一建立就先发 connected 注释、回放历史，再进入实时推送；这些发送全部交给
+     * JobEventHub 里这个订阅者自己的发送线程和队列，一个卡住的页面不会阻塞任务的事件管线。
      */
     @GetMapping(value = "/{id}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter events(@PathVariable String id) {
         if (jobMapper.findById(id).isEmpty()) {
             throw ApiException.notFound("JOB_NOT_FOUND", "找不到任务 " + id);
         }
-        SseEmitter emitter = hub.subscribe(id);
-
-        // 先发一帧注释把响应头冲出去。不给这一步的话，一个刚建好、还没产生事件的任务
-        // 会让浏览器卡在"连接中"——因为服务端一个字节都没写过，HTTP 响应头还没发出去。
-        try {
-            emitter.send(SseEmitter.event().comment("connected"));
-        } catch (Exception e) {
-            log.debug("发首帧注释失败（连接已断）：{}", e.getMessage());
-            return emitter;
-        }
-
-        List<String> history = jobMapper.findEventRaw(id, REPLAY_LIMIT);
-        for (String raw : history) {
-            try {
-                emitter.send(SseEmitter.event().data(raw));
-            } catch (Exception e) {
-                log.debug("回放历史事件时连接断了（正常）：{}", e.getMessage());
-                return emitter;
-            }
-        }
-        return emitter;
+        // 先订阅、再回放，两者在 hub 的同一把锁内完成（见 JobEventHub.subscribe）
+        return hub.subscribe(id, () -> jobMapper.findEventRaw(id, REPLAY_LIMIT));
     }
 
     /** 状态参数允许小写，前端写 'running' 比 'RUNNING' 顺手。非法值当成"不过滤"。 */

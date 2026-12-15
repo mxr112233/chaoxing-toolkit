@@ -386,3 +386,19 @@
 - **选择**：`scripts\build-msi.ps1` 组装安装布局——根目录只放 `SuperStar.exe`，其余全部放进 `app\`，启动器改从 `app\` 解析 `runtime\bin\java.exe`、`app.jar`、`python.exe`、`service\worker.py`、`upstream`、`runtime\port.txt`；`main.wxs` 的 INSTALLDIR 挂到 `ProgramFiles64Folder`（per-user 时 Windows Installer 自动重定向到 `%LOCALAPPDATA%\Programs`），快捷方式组件写标准的 `DesktopFolder` / `ProgramMenuFolder`（由安装上下文重定向到当前用户或所有用户），键值根用 `HKMU`；新增 `MajorUpgrade AllowSameVersionUpgrades="yes"`；生成多尺寸 `installer\launcher\SuperStar.ico` 并用 `/win32icon` 内嵌进启动器。
 - **踩过的坑**：WiX 3 的 `<Component><Condition>` 会写进 Component 表的 Condition 列（不是独立的 Condition 表，查询时别被误导）；`CommonDesktopFolder` / `CommonProgramsFolder` 不是 MSI 标准目录属性，写了会被解析成 TARGETDIR（实测 `E:\`），产生“组件已安装但快捷方式没出现”的假象——per-machine 要用 `DesktopFolder` / `ProgramMenuFolder` 自带的上下文重定向；`light.exe` 的 PDB 参数是 `-pdbout`，写 `-pdb` 会把后面当源文件报 LGHT0103；`scripts\*.ps1` 含中文时必须存成 UTF-8 with BOM（Windows PowerShell 5.1 否则按 GBK 解析报语法错）。
 - **代价**：从旧包升级会换成新的安装位置（旧版在用户自选目录的文件随旧产品卸载一起清理）；同版本覆盖依赖 AllowSameVersionUpgrades。推翻条件：以后改单文件打包，或把默认改成 per-machine 时重写本条。
+
+
+## D41 SSE 每个订阅者独立队列与发送线程，修复后台冻结页面卡死整条事件管线（2026-12-15）
+
+- **现象**：用户反馈任务启动约 5 分钟后，页面日志停止滚动、进度条停止前进；Python 后端任务实际仍在运行（不是被暂停）。
+- **根因**：旧实现 `JobEventHub.publishRaw` 在 `EventTailer` 线程上同步调用 `SseEmitter.send`。Chromium 会把隐藏约 5 分钟的后台标签页冻结，页面不再读取 SSE 连接，TCP 接收窗口收满后 `send` 一直阻塞；`EventTailer` 线程被卡住之后：`events.jsonl` 不再被读取、`job_event` 不再落库、`job.progress` 停更、同一任务的其他页面也收不到事件；worker 退出后终态行读不到，`JobQueue` 收尾的 `tailer.drain()` 也会卡在同一个 `send`，任务永远停在 RUNNING。另一个 `SseEmitter.send` 的调用点是 `JobQueue.onEvent` 本身（同一线程），一个被冻结的页面足以拖垮整个任务。
+- **复现证据**：本地探针用原生 TCP 连上 `/api/jobs/{id}/events` 后暂停读取模拟冻结页面，假上游每秒写日志+进度。旧 JAR 下：`dbEvents` 停在 904、另一个正常读取的 SSE 客户端停在 889 条，而 worker 的 `events.jsonl` 继续增长到 12003 行，任务状态一直是 RUNNING；隔离环境停掉连接才恢复。这说明事件管线（而非任务进程）被阻塞。
+- **选择**：
+  1. `JobEventHub` 中每个订阅者有一个有界队列（默认 1024 帧，容得下 connected + 最多 500 条历史回放）和独立守护发送线程，emitter 的写操作只在该线程执行；`publish`/`complete`/`abort` 只在锁内非阻塞入队。
+  2. 队列堆满的慢订阅者从广播名单移除并断开（`completeWithError`）；页面恢复后 EventSource 自动重连，从最近 500 条历史回放 + 前端的 `seq` 去重里补齐最新进度。
+  3. 历史回放加载与实时订阅登记放在同一把锁里（`JobController.events` 传入 `() -> jobMapper.findEventRaw(id, 500)`），保证回放→实时之间不漏事件；顺序严格为 connected → 历史 → 实时 → 终态。
+  4. 终态事件入队后 `complete` 通过 `COMPLETE` 哨兵让发送线程排空队列再 `emitter.complete()`；队列已满则直接断开等重连回放。
+  5. 前端 `JobDetailView`：收到终态事件主动关闭 EventSource（原实现注释说会关、实际没关，导致服务端关流后 EventSource 反复重连回放）；`visibilitychange` 切回可见 / `pageshow` 从 bfcache 恢复时刷新任务状态并重建事件流，重置 `now` 计时。
+- **代价**：每个打开的详情页多一个空闲守护线程（等队列的 take 阻塞）与最多 1024 帧内存；队列满时被断开的页面重连会重新收最多 500 条历史，由前端 seq 去重。被冻结的页面在浏览器层面仍然不会在后台刷新（这是浏览器行为），但后端事件管线、落库、进度、其他页面和任务终态不再受影响，切回前台时页面会立刻补齐。
+- **验证**：新增 `JobEventHubTest` 4 项（publish 非阻塞 + 慢订阅者驱逐；健康订阅者不受影响；回放→实时→终态顺序；满队列 complete 不阻塞），Maven 23/23；`npm run build` 通过；修复后同一暂停读取探针：`dbEvents` 持续增长到 12005，健康订阅者持续收到事件，任务在 16 秒正常变为 SUCCESS，新订阅者回放 500 条含终态；安装版 `app.jar` + `app\runtime\bin\java.exe` 同样通过。未验证真实 Chromium 后台冻结 5 分钟以上再切回（本机 Edge CDP 在受限会话里起不来），但阻塞机制与修复由探针直接验证。
+- **推翻条件**：改用 WebSocket 或消息队列时重新评估；届时仍需保证慢客户端写操作与事件读取线程解耦。
