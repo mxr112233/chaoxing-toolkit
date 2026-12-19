@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from events import EventSink
 from ini_writer import build as build_ini
+from upstream_compat import prepare_upstream
 
 # api/process.py:57 的固定格式：当前任务: {name} |####| 42%  01:20/03:10
 PROGRESS_RE = re.compile(r"当前任务:\s*(.+?)\s*\|[^|]*\|\s*(\d+)%\s+(\S+)/(\S+)")
@@ -147,6 +148,7 @@ def main() -> int:
     ProgressTailer((work / "stdout.log", work / "stderr.log"), events.emit, stop).start()
     Heartbeat(events.emit, stop).start()
 
+    prepare_upstream()
     sys.path.insert(0, str(upstream))
     try:
         from loguru import logger
