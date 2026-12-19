@@ -6,6 +6,8 @@ import os
 import sys
 import traceback
 
+from upstream_compat import prepare_upstream
+
 
 def main() -> int:
     request = json.load(sys.stdin)
@@ -13,6 +15,7 @@ def main() -> int:
     if not upstream_dir or not os.path.isdir(upstream_dir):
         print(json.dumps({"ok": False, "code": "UPSTREAM_MISSING", "message": "找不到上游程序目录"}))
         return 0
+    prepare_upstream()
     sys.path.insert(0, upstream_dir)
     try:
         from api.base import Account, Chaoxing
