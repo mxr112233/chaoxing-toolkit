@@ -179,19 +179,20 @@ def main() -> int:
             local_enc_cache = work / ".homework_enc.json"
             if shared_enc_cache and shared_enc_cache.is_file():
                 shutil.copy2(shared_enc_cache, local_enc_cache)
-            args = ["--submit"] if options.get("submitHomework", False) else []
+            submit = bool(options.get("submitHomework", False))
+            account = spec.get("account", {})
             try:
                 if homework_links:
                     links_file = work / "homework-links.txt"
                     links_file.write_text("\n".join(homework_links) + "\n", encoding="utf8")
-                    args.extend(["-f", str(links_file)])
-                    homework.main(credentials=spec.get("account", {}), argv=args)
+                    argv = (["--submit"] if submit else []) + ["-f", str(links_file)]
+                    homework.main(args=homework.parse_args(argv), credentials=account)
                 else:
                     if not course_ids:
                         raise ValueError("作业自动模式至少需要选择一门课程")
                     for course_id in course_ids:
-                        homework.main(credentials=spec.get("account", {}),
-                                      argv=["--all", "--course", str(course_id), *args])
+                        argv = ["--all", "--course", str(course_id)] + (["--submit"] if submit else [])
+                        homework.main(args=homework.parse_args(argv), credentials=account)
             finally:
                 if local_enc_cache.is_file() and str(spec.get("homeworkEncPath", "")).strip():
                     shared_enc_cache.parent.mkdir(parents=True, exist_ok=True)

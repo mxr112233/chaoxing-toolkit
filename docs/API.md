@@ -179,11 +179,12 @@ interface Overview {
 **`tiku` 与 `notification` 里面存什么**（键名直接取 `upstream/config_template.ini`，后端与 `ini_writer` 都不做映射）：
 
 ```json
-{ "provider": "AI", "tokens": "", "go_authorization": "", "url": "",
+{ "provider": "AI", "submit": true, "tokens": "", "go_authorization": "", "url": "",
   "endpoint": "https://api.deepseek.com/v1", "key": "sk-...", "model": "deepseek-chat",
   "min_interval_seconds": 3 }
 ```
 - `provider` 必须是 `AI` / `TikuYanxi` / `TikuGo` / `TikuLike` / `TikuAdapter` 之一（**大小写敏感**），空串表示不用题库（上游读到空 provider 会干净地禁用题库）。
+- `submit` 缺省为 `true`：题库覆盖率达标后自动提交测验；显式传 `false` 则只保存答案、不提交。
 - 言溪 / LIKE 的 Token 进 `tokens`；GO题的 Token 进 `go_authorization`；TikuAdapter 的地址进 `url`。
 
 ```json
