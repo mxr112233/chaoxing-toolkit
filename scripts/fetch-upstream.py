@@ -15,6 +15,18 @@ VENDOR = ROOT / "vendor"
 TARGET = VENDOR / "upstream"
 
 
+def patch_logger() -> None:
+    """Windows 受限沙箱下 multiprocessing 命名管道会被拒；去掉上游 loguru 的 enqueue=True。"""
+    logger_file = TARGET / "api" / "logger.py"
+    if not logger_file.is_file():
+        return
+    text = logger_file.read_text(encoding="utf8")
+    patched = text.replace("colorize=True, enqueue=True, level=", "colorize=True, level=")
+    if patched != text:
+        logger_file.write_text(patched, encoding="utf8")
+        print("[fetch] patched api/logger.py (enqueue=True removed)")
+
+
 def main() -> int:
     lock = json.loads(LOCK.read_text(encoding="utf8"))
     repo_path = lock["repo"].removeprefix("https://github.com/").rstrip("/")
@@ -48,6 +60,7 @@ def main() -> int:
     inner.rename(TARGET)
     shutil.rmtree(VENDOR / "_tmp")
     tmp.unlink(missing_ok=True)
+    patch_logger()
     print(f"[fetch] OK -> {TARGET}  ({digest[:12]})")
     return 0
 
