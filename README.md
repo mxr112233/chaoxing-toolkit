@@ -107,6 +107,14 @@ java -jar backend/target/superstar-api-0.0.1-SNAPSHOT.jar --server.address=127.0
 
 浏览器打开 `http://127.0.0.1:18081`。
 
+开发调试也可以直接用脚本同时拉起前端和后端：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\dev-up.ps1
+```
+
+脚本会传入 `--superstar.exit-on-idle=true`，关闭全部页面后取消未结束任务并退出，行为与安装版一致；在会被回收子进程的环境里用 `-KeepAlive` 前台托管。
+
 ## 从源码打 MSI
 
 需要 WiX Toolset 3.14（可用解压版，脚本默认找 `D:\WiX-Toolset-3.14`）：
