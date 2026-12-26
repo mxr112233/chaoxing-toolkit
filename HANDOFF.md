@@ -103,3 +103,19 @@ backend/target/surefire-reports 中仍可能有已删除的 CredentialCipherTest
 - 安装包实测（默认 per-user 静默安装到 `%LOCALAPPDATA%\Programs\SuperStar`）：根目录仅 `SuperStar.exe` + `app\`，不含 port.txt，JAR 哈希与构建产物一致，ARP 显示 1.0.2.0（ProductCode {8282BC05-2FC8-44FF-87FF-B999D08ED4BB}），桌面与开始菜单快捷方式存在；启动器 `--no-browser --silent` 退出码 0、`/actuator/health` UP、首页 200、页面引用 `JobDetailView-DOCgl62I.js`（含 visibilitychange/pageshow 新逻辑）、`/api/meta` 指向隔离测试数据目录、账号新增/列表 201/200；安装版 `app\python.exe app\service\tests\run_checks.py` 7/7；隔离参数下实测可见会话心跳保活 5 秒、`session-ttl-seconds=2` 时隐藏会话存活 8 秒、`close` 后数秒内退出码 0；安装版 `app\runtime\bin\java.exe` + `app.jar` 跑暂停读取探针通过（事件持续落库、任务 SUCCESS、新订阅者回放 500 条含终态）。
 - 清理：测试后已静默卸载 1.0.2（ARP / 注册表 / 快捷方式已移除），并手工删除 MSI 卸载不会删的运行时残留（`app\runtime\port.txt`、run_checks 的 `app\.tmp\checks`、空目录）与全部测试数据；`%LOCALAPPDATA%\SuperStar` 原有用户数据未改动，无残留进程。已知未改：卸载器不自动清理运行时生成的 `app\runtime\port.txt`（启动器写出的未跟踪文件），需要时可后续在 WiX 里加 RemoveFile。
 - 发布：PR 合并到 main 后打 tag `v1.0.2`，创建 Release 并上传 `SuperStar-Setup-1.0.2.msi`。
+
+## 2026-12-25 重新打包 v1.0.3（包含 AI 答题默认提交与作业入口修复）
+
+- 变更基线：commit `8057687`（修复 AI 答题默认不提交并校正作业入口参数），版本号由 1.0.2 升到 1.0.3（`installer\msi\main.wxs`、`installer\msi\license.rtf`、`scripts\build-msi.ps1`、`README.md`）。
+- 构建：`python service/tests/run_checks.py` 8/8；`npm --prefix frontend run build` 通过；`mvn -s maven-settings.xml -f backend/pom.xml -B clean package` 23/23 通过，JAR 41,938,990 字节（SHA256 `F9FF525656E30F5A1E26450A15352D382B85F7C3551CA45EEB737FDE03FCFEBB`）。
+- 打包：`.tmp/package-stage` 基于 1.0.2 安装布局更新 `app.jar` 与 `service/`（移除 `service/__pycache__`、`runtime/port.txt`），`scripts/build-msi.ps1` 产出 `dist/SuperStar-Setup-1.0.3.msi`（144,045,369 字节 / 137.4 MB，SHA256 `00D90A0AD2FBD6F248E9261D7076A1A007A70D870B2EBB0603551FBBA1A800AF`）。
+- 验证：MSI 管理安装解包后根目录仅 `SuperStar.exe` + `app`，`app.jar` 哈希与构建产物一致，`service/ini_writer.py`、`service/worker.py` 与仓库一致，无 `port.txt`；MSI Property 表 `ProductVersion=1.0.3.0`、`ProductCode={AE35CB17-659E-4A1B-BB54-B6D2AACF138C}`；解包后的 `app\python.exe app\service\tests\run_checks.py` 8/8；用解包后的 `app\runtime\bin\java.exe` 启动 `app.jar`，`/actuator/health` 为 UP，首页 200 且引用新前端资源 `index-Cd2lGpTb.js`，`SettingsView-B-yX3Ev3.js` 含「答题后自动提交」。
+- 说明：本次只生成本地安装包与版本号改动，未创建 git 提交、tag 或推送 GitHub Release。
+
+## 2026-12-26 修复作业任务 argv 报错并重打 v1.0.4
+
+- 现象：安装包版运行作业任务报 `TypeError: main() got an unexpected keyword argument 'argv'. Did you mean 'args'?`。
+- 根因：旧版安装包内 `service/worker.py` 调用 `do_homework.main(credentials=..., argv=...)`，而当前上游入口签名是 `main(args=None, credentials=None)`。仓库 1.0.3 基线已改为传 `args=homework.parse_args(argv)`，但 dist 中仍保留旧的 1.0.2 安装包；本次同时给 `vendor/upstream/do_homework.py` 的 `main` 增加 `argv=None` 兼容入口，旧调用方传入 `argv` 时统一归一化为 `args`。
+- 回归：`service/tests/run_checks.py` 新增真实上游 `do_homework.py` 的 `args/argv` 双入口检查，本地 9/9 通过。
+- 打包：同步 `service/` 与 `upstream/do_homework.py` 到 `.tmp/package-stage`，版本号升到 1.0.4，构建 `dist/SuperStar-Setup-1.0.4.msi`（143,895,335 字节 / 137.2 MB，SHA256 `5381B16BABEFD8FA4CF9CCBE038D27F1DDC924ED0BF48795E06D2B74E3877783`，ProductVersion 1.0.4.0）。
+- 验证：MSI 管理安装解包后根目录仅 `SuperStar.exe` + `app`；包内 `service/worker.py` 已不再含 `argv=` 调用，改用 `homework.main(args=homework.parse_args(argv), credentials=account)`；`upstream/do_homework.py` 为 `main(args=None, credentials=None, argv=None)`；解包后的 `app\python.exe app\service\tests\run_checks.py` 9/9 通过；用解包后的 `python.exe` 执行假上游 HOMEWORK 任务 spec，退出码 0 且写入 `job.finished`（status=success）。未改 Java 后端与前端，`app.jar` 沿用 1.0.3 构建产物。

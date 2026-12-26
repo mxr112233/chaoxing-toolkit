@@ -71,8 +71,12 @@ def build(template_path: Path, spec: dict, out_path: Path) -> Path:
     for key, value in common.items():
         cp.set("common", key, _str(value))
 
-    # 题库与通知：键名就是上游的键名，一个字都不改
-    _write_section(cp, "tiku", spec.get("tiku") or {})
+    # 题库与通知：键名就是上游的键名，一个字都不改。
+    # 上游模板默认 submit=false（只保存不提交）；本工具默认交卷，
+    # 旧设置里的 tiku JSON 没带 submit 字段时也按 true 处理。
+    tiku = dict(spec.get("tiku") or {})
+    tiku.setdefault("submit", True)
+    _write_section(cp, "tiku", tiku)
     _write_section(cp, "notification", spec.get("notification") or {})
 
     out_path.parent.mkdir(parents=True, exist_ok=True)

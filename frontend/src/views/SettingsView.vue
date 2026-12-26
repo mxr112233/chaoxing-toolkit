@@ -110,6 +110,7 @@ const aiEndpoint = ref(AI_PRESETS[0].endpoint)
 const aiModel = ref(AI_PRESETS[0].model)
 const aiKey = ref('')
 const aiMinInterval = ref('3')
+const submitAnswers = ref(true)
 
 const currentPreset = computed(
   () => AI_PRESETS.find((item) => item.key === aiPreset.value) ?? AI_PRESETS[AI_PRESETS.length - 1],
@@ -225,6 +226,10 @@ function applyTiku(raw: string | undefined) {
   // 不让界面假装选了个其实上游不认识的值
   const stored = typeof tiku.provider === 'string' ? tiku.provider.split(',')[0].trim() : ''
   tikuSource.value = (TIKU_SOURCES as string[]).includes(stored) ? (stored as TikuSource) : ''
+  const rawSubmit = tiku.submit
+  submitAnswers.value = typeof rawSubmit === 'boolean'
+    ? rawSubmit
+    : !['false', '0', 'no', 'off'].includes(String(rawSubmit ?? 'true').trim().toLowerCase())
   if (asText(tiku.endpoint)) aiEndpoint.value = asText(tiku.endpoint)
   if (asText(tiku.model)) aiModel.value = asText(tiku.model)
   aiKey.value = asText(tiku.key)
@@ -298,12 +303,13 @@ const asNumber = (value: number | ''): number => (typeof value === 'number' ? va
  * - 言溪 / LIKE 的 Token 共用 `tokens`（上游允许逗号分隔多个，按顺序用）
  * - GO题的 Token 叫 `go_authorization`，不是 tokens
  * - TikuAdapter 的地址叫 `url`
- * 表单里没有的项（如 check_llm_connection、submit、cover_rate）一个字都不编。
+ * 表单里没有的项（如 check_llm_connection、cover_rate）一个字都不编。
  */
 function tikuPayload(): Record<string, unknown> {
   const interval = Number(aiMinInterval.value)
   return {
     provider: tikuSource.value,
+    submit: submitAnswers.value,
     tokens: tikuSource.value === 'TikuYanxi' ? yanxiToken.value.trim()
       : tikuSource.value === 'TikuLike' ? likeToken.value.trim()
         : '',
@@ -481,6 +487,14 @@ async function pickDirectory() {
             <span class="mt-0.5 block text-xs text-base-content/50">{{ card.hint }}</span>
           </label>
         </div>
+
+        <label v-if="tikuSource" class="mt-4 flex cursor-pointer items-start gap-2 rounded-xl border border-base-300 p-3">
+          <input v-model="submitAnswers" type="checkbox" class="checkbox checkbox-primary checkbox-sm mt-0.5" />
+          <span>
+            <span class="block text-sm font-medium text-base-content">答题后自动提交</span>
+            <span class="mt-0.5 block text-xs leading-relaxed text-base-content/50">开启后，题目覆盖率达到 90% 会自动提交测验；关闭后只保存答案，不提交。</span>
+          </span>
+        </label>
 
         <!-- AI -->
         <div v-if="tikuSource === 'AI'" class="mt-5 space-y-4 rounded-xl border border-base-300 p-4">

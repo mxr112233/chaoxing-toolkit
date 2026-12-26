@@ -146,11 +146,14 @@ def case_homework_route() -> bool:
     (upstream / "config_template.ini").write_text("[common]\n", encoding="utf8")
     (upstream / "do_homework.py").write_text(
         "import json, sys\n"
-        "def main(credentials=None, argv=None):\n"
+        "from argparse import Namespace\n"
+        "def parse_args(argv):\n"
+        "    return Namespace(raw=list(argv), submit='--submit' in argv, link=argv[argv.index('-f') + 1] if '-f' in argv else '')\n"
+        "def main(args=None, credentials=None):\n"
         "    from pathlib import Path\n"
-        "    values = argv if argv is not None else sys.argv[1:]\n"
-        "    links = Path(values[values.index('-f') + 1]).read_text(encoding='utf8').splitlines() if '-f' in values else []\n"
-        "    print(json.dumps({'links': links, 'args': values, 'submit': '--submit' in values, 'credentialsReceived': bool(credentials and credentials.get('username'))}))\n",
+        "    values = args.raw if args is not None else sys.argv[1:]\n"
+        "    links = Path(args.link).read_text(encoding='utf8').splitlines() if args and args.link else []\n"
+        "    print(json.dumps({'links': links, 'args': values, 'submit': bool(args and args.submit), 'credentialsReceived': bool(credentials and credentials.get('username'))}))\n",
         encoding="utf8",
     )
     options = {"taskType": "HOMEWORK", "homeworkLinks": ["https://example.test/work/1"],
@@ -178,8 +181,11 @@ def case_homework_auto_route() -> bool:
     (upstream / "config_template.ini").write_text("[common]\n", encoding="utf8")
     (upstream / "do_homework.py").write_text(
         "import json\n"
-        "def main(credentials=None, argv=None):\n"
-        "    print(json.dumps({'args': argv, 'username': credentials.get('username')}))\n",
+        "from argparse import Namespace\n"
+        "def parse_args(argv):\n"
+        "    return Namespace(raw=list(argv))\n"
+        "def main(args=None, credentials=None):\n"
+        "    print(json.dumps({'args': args.raw, 'username': credentials.get('username')}))\n",
         encoding="utf8",
     )
     options = {"taskType": "HOMEWORK", "homeworkLinks": [], "submitHomework": True,
@@ -202,10 +208,62 @@ def case_homework_auto_route() -> bool:
     return ok
 
 
+def case_config_submit_default() -> bool:
+    spec = make_spec("check-submit-default", tiku={"provider": "Yanxi"})
+    code = spawn(spec, "normal").wait(timeout=60)
+    ini = (spec.parent / "config.ini").read_text(encoding="utf8")
+    default_true = "\nsubmit=true\n" in ini
+
+    spec_false = make_spec("check-submit-false", tiku={"provider": "Yanxi", "submit": False})
+    code_false = spawn(spec_false, "normal").wait(timeout=60)
+    ini_false = (spec_false.parent / "config.ini").read_text(encoding="utf8")
+    explicit_false = "\nsubmit=false\n" in ini_false
+
+    ok = code == 0 and code_false == 0 and default_true and explicit_false
+    print(f"[{'PASS' if ok else 'FAIL'}] 题库 submit 默认提交且可关闭 default={default_true} false={explicit_false}")
+    return ok
+
+
+def case_homework_real_main_signature() -> bool:
+    """用真实 vendor/upstream/do_homework.py 验证 args 与旧版 argv 两种调用都可用。"""
+    upstream = ROOT / "vendor" / "upstream"
+    if not (upstream / "do_homework.py").is_file():
+        upstream = ROOT / "upstream"
+    probe = (
+        "import contextlib, importlib.util, io, pathlib, sys\n"
+        "up = pathlib.Path(sys.argv[1])\n"
+        "sys.path.insert(0, str(up))\n"
+        "spec = importlib.util.spec_from_file_location('real_do_homework', up / 'do_homework.py')\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "spec.loader.exec_module(module)\n"
+        "calls = [lambda: module.main(args=module.parse_args(['--help'])),\n"
+        "         lambda: module.main(argv=['--help'])]\n"
+        "for call in calls:\n"
+        "    out = io.StringIO()\n"
+        "    try:\n"
+        "        with contextlib.redirect_stdout(out):\n"
+        "            call()\n"
+        "    except SystemExit as exc:\n"
+        "        if exc.code != 0 or 'usage:' not in out.getvalue():\n"
+        "            raise\n"
+        "    else:\n"
+        "        raise AssertionError('main did not exit after --help')\n"
+        "print('SIGNATURE_OK')\n"
+    )
+    proc = subprocess.run([sys.executable, "-c", probe, str(upstream)],
+                          capture_output=True, text=True, timeout=30)
+    ok = proc.returncode == 0 and "SIGNATURE_OK" in proc.stdout
+    print(f"[{'PASS' if ok else 'FAIL'}] HOMEWORK 真实上游 main 兼容 args/argv exit={proc.returncode}")
+    if not ok:
+        print((proc.stderr or proc.stdout)[-800:])
+    return ok
+
+
 def main() -> int:
     SANDBOX.mkdir(parents=True, exist_ok=True)
     results = [case_normal(), case_streamed_logs(), case_stderr_progress(), case_no_stdin_hang(),
-               case_kill(), case_homework_route(), case_homework_auto_route()]
+               case_kill(), case_homework_route(), case_homework_auto_route(),
+               case_config_submit_default(), case_homework_real_main_signature()]
     passed = sum(1 for r in results if r)
     print(f"\n{passed}/{len(results)} 通过")
     return 0 if passed == len(results) else 1
