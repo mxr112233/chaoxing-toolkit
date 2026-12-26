@@ -224,11 +224,46 @@ def case_config_submit_default() -> bool:
     return ok
 
 
+def case_homework_real_main_signature() -> bool:
+    """用真实 vendor/upstream/do_homework.py 验证 args 与旧版 argv 两种调用都可用。"""
+    upstream = ROOT / "vendor" / "upstream"
+    if not (upstream / "do_homework.py").is_file():
+        upstream = ROOT / "upstream"
+    probe = (
+        "import contextlib, importlib.util, io, pathlib, sys\n"
+        "up = pathlib.Path(sys.argv[1])\n"
+        "sys.path.insert(0, str(up))\n"
+        "spec = importlib.util.spec_from_file_location('real_do_homework', up / 'do_homework.py')\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "spec.loader.exec_module(module)\n"
+        "calls = [lambda: module.main(args=module.parse_args(['--help'])),\n"
+        "         lambda: module.main(argv=['--help'])]\n"
+        "for call in calls:\n"
+        "    out = io.StringIO()\n"
+        "    try:\n"
+        "        with contextlib.redirect_stdout(out):\n"
+        "            call()\n"
+        "    except SystemExit as exc:\n"
+        "        if exc.code != 0 or 'usage:' not in out.getvalue():\n"
+        "            raise\n"
+        "    else:\n"
+        "        raise AssertionError('main did not exit after --help')\n"
+        "print('SIGNATURE_OK')\n"
+    )
+    proc = subprocess.run([sys.executable, "-c", probe, str(upstream)],
+                          capture_output=True, text=True, timeout=30)
+    ok = proc.returncode == 0 and "SIGNATURE_OK" in proc.stdout
+    print(f"[{'PASS' if ok else 'FAIL'}] HOMEWORK 真实上游 main 兼容 args/argv exit={proc.returncode}")
+    if not ok:
+        print((proc.stderr or proc.stdout)[-800:])
+    return ok
+
+
 def main() -> int:
     SANDBOX.mkdir(parents=True, exist_ok=True)
     results = [case_normal(), case_streamed_logs(), case_stderr_progress(), case_no_stdin_hang(),
                case_kill(), case_homework_route(), case_homework_auto_route(),
-               case_config_submit_default()]
+               case_config_submit_default(), case_homework_real_main_signature()]
     passed = sum(1 for r in results if r)
     print(f"\n{passed}/{len(results)} 通过")
     return 0 if passed == len(results) else 1
