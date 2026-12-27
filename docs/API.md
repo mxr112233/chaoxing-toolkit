@@ -99,8 +99,9 @@ interface Course { courseId: string; clazzId: string; cpi: string; title: string
 interface CreateJobRequest {
   accountIds: number[]     // 一个账号一条任务
   taskType?: 'COURSE' | 'HOMEWORK' // 默认 COURSE
-  courseList?: string[]    // COURSE 必填，此次所选账号对应的课程 id
-  homeworkLinks?: string[] // HOMEWORK 必填，按链接逐项处理
+  courseList?: string[]    // COURSE 必填；HOMEWORK 自动模式也必填（指定链接模式可空）
+  homeworkLinks?: string[] // HOMEWORK 指定链接模式：非空时只处理这些链接，每项 HTTP(S)
+  homeworkSeed?: string    // HOMEWORK 自动模式的种子作业链接（HTTP(S)）；首次无 enc 缓存时用于取 enc
   submitHomework?: boolean // HOMEWORK 是否实际提交，默认 false
   chapterJobs?: number     // 1–8，默认取设置页 defaultChapterJobs（4）
   speed?: number           // 默认 1.5；chapterJobs > 6 时不能是 2
@@ -116,9 +117,9 @@ interface Job {
 ```
 
 - `accountName` 可能是 `null`（账号被删过），要显示成"已删除的账号"。
-- `HOMEWORK` 任务逐一访问 `homeworkLinks`。`submitHomework=false` 时预览，`true` 时调用上游提交逻辑。作业链接必须为 HTTP(S)。
+- `HOMEWORK` 有两种模式：`homeworkLinks` 非空为指定链接模式，逐一处理这些链接（不需要选课）；`homeworkLinks` 为空为自动模式，使用 `courseList` 调用 `do_homework.py --all --course <id>` 查找并处理未交/待重做作业。两种模式都要求 `submitHomework=false` 预览或 `true` 实际提交。所有链接必须为 HTTP(S)。
+- 自动模式的课程需要 enc 缓存（存在数据目录 `accounts/<账号id>/.homework_enc.json`）。首次没有缓存时，前端应填写 `homeworkSeed`：worker 会从种子链接的 `courseId`/`enc` 参数直接缓存 enc；没有 enc 时只有在 `submitHomework=true` 且上游能通过种子提交取到 enc 才可运行，否则任务在启动前明确报「缺少课程 enc 缓存」。
 - 作业脚本使用任务私有工作目录内的链接文件及现有题库配置。凭证由 worker 作为函数参数传递，不放入命令行参数。
-- 当前接口不支持 `do_homework.py --all` 的课程作业列表发现模式。
 - `progress` 来自进度条正则，是**当前任务点的百分比**，不是整个任务的完成度。
 - 取消的落点是 `CANCELLED`（终态），不存在"取消后回到排队"。
 

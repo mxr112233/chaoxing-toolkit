@@ -17,6 +17,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import com.superstar.api.account.AccountCredentials;
 import com.superstar.api.account.service.AccountService;
 import com.superstar.api.common.ApiException;
@@ -209,8 +210,9 @@ public class JobQueue {
 
         // 先起 tailer 再起进程：反过来的话，进程写的前几行事件会被漏掉
         AtomicBoolean terminalEventSeen = new AtomicBoolean(false);
+        AtomicReference<String> terminalEventError = new AtomicReference<>(null);
         EventTailer tailer = new EventTailer(workDir.resolve("events.jsonl"), jobId, mapper,
-                event -> onEvent(jobId, event, terminalEventSeen));
+                event -> onEvent(jobId, event, terminalEventSeen, terminalEventError));
         Thread tailerThread = new Thread(tailer, "event-tailer-" + jobId);
         tailerThread.setDaemon(true);
         tailerThread.start();
@@ -266,7 +268,9 @@ public class JobQueue {
 
         boolean success = exitCode == 0;
         JobStatus result = success ? JobStatus.SUCCESS : JobStatus.FAILED;
-        String error = success ? null : describeFailure(workDir, exitCode);
+        String workerError = terminalEventError.get();
+        String error = success ? null : (workerError != null && !workerError.isBlank()
+                ? workerError : describeFailure(workDir, exitCode));
         jobMapper.markFinished(jobId, result, Instant.now(), exitCode, error);
         log.info("任务 {} 结束：{}（退出码 {}）", jobId, result, exitCode);
 
@@ -279,9 +283,16 @@ public class JobQueue {
     }
 
     /** 每读到一条事件就干三件事：落库、推送、顺手把进度同步到任务行上。 */
-    private void onEvent(String jobId, JobEvent event, AtomicBoolean terminalEventSeen) {
+    private void onEvent(String jobId, JobEvent event, AtomicBoolean terminalEventSeen,
+                         AtomicReference<String> terminalEventError) {
         if ("job.finished".equals(event.type()) || "job.failed".equals(event.type())) {
             terminalEventSeen.set(true);
+            if ("job.failed".equals(event.type())) {
+                Object value = event.fields().get("error");
+                if (value != null) {
+                    terminalEventError.set(String.valueOf(value));
+                }
+            }
         }
         if (!event.isHeartbeat()) {
             try {

@@ -1,7 +1,7 @@
 # 超星小工具（SuperStar）
 
 ![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey)
-![Version](https://img.shields.io/badge/version-1.0.4-blue)
+![Version](https://img.shields.io/badge/version-1.0.5-blue)
 ![Installer](https://img.shields.io/badge/installer-MSI-4B8BBE)
 ![Java](https://img.shields.io/badge/Java-21-orange)
 ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.3.5-6DB33F)
@@ -34,14 +34,14 @@
 ## 功能
 
 - **账号**：增删改查、启停、真实登录检查、读取课程
-- **任务**：课程任务 / 作业任务（填作业链接，可选预览或提交）、批量创建、取消、队列、并发限制
+- **任务**：课程任务 / 作业任务（自动查找所选课程或指定作业链接，首次自动模式可填种子链接）、批量创建、取消、队列、并发限制
 - **实时**：日志与进度 SSE 推送、历史回放、详情页实时进度条
 - **页面**：总览、账号、任务列表、新建任务、任务详情、设置
 - **安装版**：中文 MSI 向导、可选安装目录、根目录只放 `SuperStar.exe`（运行环境都在 `app\`）、桌面与开始菜单快捷方式、关掉页面后端自动退出
 
 ## 安装
 
-1. 到 [Releases](https://github.com/mxr112233/chaoxing-toolkit/releases) 下载 `SuperStar-Setup-1.0.4.msi`
+1. 到 [Releases](https://github.com/mxr112233/chaoxing-toolkit/releases) 下载 `SuperStar-Setup-1.0.5.msi`
 2. 双击，按中文向导走：选择安装目录 → 安装 → 完成
    - 默认按当前用户装到 `%LOCALAPPDATA%\Programs\SuperStar`（不需要管理员权限）；以管理员权限安装时落到 `C:\Program Files\SuperStar`，向导里也可以改到任意目录
    - 安装目录根目录只有 `SuperStar.exe`，Java / Python / 脚本 / 上游等运行文件全部在 `app\` 子目录
@@ -73,7 +73,7 @@ Windows「设置 → 应用 → SuperStar → 卸载」。
 使用过程中遇到问题，请到项目仓库的 [Issues](https://github.com/mxr112233/chaoxing-toolkit/issues) 提交，并尽可能附上日志或操作过程：
 
 - 做了什么操作、期望什么结果、实际发生了什么（能稳定复现的步骤最好）
-- 安装包版本（如 1.0.4）与 Windows 版本
+- 安装包版本（如 1.0.5）与 Windows 版本
 - 相关日志（都在 `%LOCALAPPDATA%\SuperStar` 下）：
   - `launcher.log`：启动器日志
   - `application.log`：后端日志
@@ -115,7 +115,7 @@ java -jar backend/target/superstar-api-0.0.1-SNAPSHOT.jar --server.address=127.0
 powershell -ExecutionPolicy Bypass -File scripts\build-msi.ps1
 ```
 
-产物：`dist\SuperStar-Setup-1.0.4.msi`（约 138 MB）。
+产物：`dist\SuperStar-Setup-1.0.5.msi`（约 138 MB）。
 
 脚本做的五件事：用 `csc` 编译 `SuperStar.exe` 启动器（图标来自 `installer\launcher\SuperStar.ico`，可用 `scripts\make-launcher-icon.ps1` 从 `frontend/public/icons/icon-512.png` 重新生成）→ 把镜像里除启动器外的全部内容放进 `app\` 组装安装布局（根目录只留 `SuperStar.exe`）→ `heat` 生成文件清单 → `candle` / `light` 链接 MSI（中文界面，语言包在 `installer\msi\WixUI_zh_cn.wxl`）。
 

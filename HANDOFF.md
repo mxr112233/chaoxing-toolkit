@@ -119,3 +119,20 @@ backend/target/surefire-reports 中仍可能有已删除的 CredentialCipherTest
 - 回归：`service/tests/run_checks.py` 新增真实上游 `do_homework.py` 的 `args/argv` 双入口检查，本地 9/9 通过。
 - 打包：同步 `service/` 与 `upstream/do_homework.py` 到 `.tmp/package-stage`，版本号升到 1.0.4，构建 `dist/SuperStar-Setup-1.0.4.msi`（143,895,335 字节 / 137.2 MB，SHA256 `5381B16BABEFD8FA4CF9CCBE038D27F1DDC924ED0BF48795E06D2B74E3877783`，ProductVersion 1.0.4.0）。
 - 验证：MSI 管理安装解包后根目录仅 `SuperStar.exe` + `app`；包内 `service/worker.py` 已不再含 `argv=` 调用，改用 `homework.main(args=homework.parse_args(argv), credentials=account)`；`upstream/do_homework.py` 为 `main(args=None, credentials=None, argv=None)`；解包后的 `app\python.exe app\service\tests\run_checks.py` 9/9 通过；用解包后的 `python.exe` 执行假上游 HOMEWORK 任务 spec，退出码 0 且写入 `job.finished`（status=success）。未改 Java 后端与前端，`app.jar` 沿用 1.0.3 构建产物。
+
+## 2026-12-27 作业任务首跑修复与 v1.0.5
+
+- 补充现象：v1.0.4 安装后作业任务仍失败，界面/详情只给 `SystemExit(1)` 或进程退出码 1。排查原因是 `do_homework.py --all --course` 首次运行需要课程 enc 缓存，而此前新账号数据目录下没有 `.homework_enc.json`；此前 `argv` 报错使首次缓存从未生成，所以修复参数后必然走到 `缺少课程 enc` 并 `sys.exit(1)`。同时界面上 `job.failed` 的详细原因没有写回任务行（JobQueue 最终错误取 stderr 末段，worker 的 `SystemExit(1)` 具体原因在事件里被刷新覆盖），用户只能看到退出码 1。
+- 修复：
+  - `service/worker.py`：自动作业模式支持 `homeworkSeed`；从种子链接解析 `courseId/enc`，把 enc 缓存写入任务私有 `.homework_enc.json` 并回写账号共享缓存；启动前检查每门课的 enc 覆盖，缺缓存直接报可操作的中文原因而不是让上游 `sys.exit(1)`；`SystemExit` 失败时附带 stdout/stderr 最后一条真实原因。
+  - `service/worker.py` 指定链接模式保持原有行为：`homeworkLinks` 非空只处理这些链接，首次实际提交成功会缓存 enc，之后自动模式可用。
+  - 后端 `CreateJobRequest/JobService/JobSpecWriter`：新增 `homeworkSeed` 字段并校验 HTTP(S)；HOMEWORK 指定链接模式允许不选课程，自动模式仍要求课程列表；接口文档同步。
+  - `JobQueue`：任务最终错误优先使用 worker 终态事件上报的具体 error，避免只显示「进程退出码 1」。
+  - 前端新建任务页：作业任务可选择「自动查找所选课程 / 处理指定作业链接」；自动模式提供种子作业链接输入与说明，指定链接模式提供多行链接输入；校验与请求参数同步。
+  - `service/tests/run_checks.py`：新增种子 enc 缓存、缺失缓存中文报错、SystemExit 附带真实原因三项检查，扩展后 12/12。
+- 验证：
+  - `python service/tests/run_checks.py` 12/12；前端 `npm --prefix frontend run build` 通过；Maven `clean package` 测试 23/23，JAR 41,940,603 字节（SHA256 `1448C48E37D91983C6D2EFDDA8A6C8735D14BC0C8CBA3D9ED846349EC702B11F`）。
+  - 用真实 `vendor/upstream/do_homework.py` 逻辑配合 fake Chaoxing/Tiku/Session 验证：种子链接的 enc 被写入 `.homework_enc.json`，`list_works` 收到正确 enc，待做作业进入 `submit_homework`。
+  - 真实 Spring Boot API 隔离实测（解包后的 1.0.5 运行时 + 假上游）：指定链接模式 SUCCESS，自动模式带种子 enc SUCCESS，缺少 enc 的课程 FAILED 且任务 error 为具体的「缺少课程 enc 缓存…」。
+  - 1.0.5 MSI（143,899,431 字节 / 137.2 MB，SHA256 `284960AEDA97014122A533356153AB43D50AEEA0246FDDA16CC0729FE45B5B83`，ProductVersion 1.0.5.0）解包后：worker/JAR 哈希与构建一致，前端资源包含新作业模式，打包内置 Python 跑 `run_checks.py` 12/12，真实 API 链路通过。
+- 说明：v1.0.4 因首次 enc 缓存缺失不可用，已由 v1.0.5 取代；发布时移除 v1.0.4 Release/标签，避免误下载。

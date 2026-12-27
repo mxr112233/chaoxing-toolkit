@@ -94,6 +94,8 @@ export interface CreateJobRequest {
   notopenAction?: 'retry' | 'continue'
   taskType?: 'COURSE' | 'HOMEWORK'
   homeworkLinks?: string[]
+  /** 自动作业模式的种子作业链接（首次没有 enc 缓存时用来取 enc）。 */
+  homeworkSeed?: string
   submitHomework?: boolean
 }
 

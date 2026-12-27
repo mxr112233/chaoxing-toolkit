@@ -67,6 +67,7 @@ public class JobSpecWriter {
         optionNode.put("submitHomework", options.path("submitHomework").asBoolean(false));
         optionNode.set("homeworkLinks", options.path("homeworkLinks").isArray()
                 ? options.path("homeworkLinks") : mapper.createArrayNode());
+        optionNode.put("homeworkSeed", options.path("homeworkSeed").asText(""));
         writeCourseList(optionNode, job.courseList());
         optionNode.put("speed", options.path(OPTION_SPEED).asDouble(1.5));
         // 翻译点：我们叫 chapterJobs，上游 ini 叫 jobs

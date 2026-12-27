@@ -192,7 +192,10 @@ def case_homework_auto_route() -> bool:
                "courseList": ["course-a", "course-b"]}
     spec = make_spec("check-homework-auto", options=options)
     raw = json.loads(spec.read_text(encoding="utf8"))
-    raw["homeworkEncPath"] = str(SANDBOX / "enc" / "account" / ".homework_enc.json")
+    enc_path = SANDBOX / "enc" / "account" / ".homework_enc.json"
+    enc_path.parent.mkdir(parents=True, exist_ok=True)
+    enc_path.write_text(json.dumps({"uid:course-a": "a" * 32, "uid:course-b": "b" * 32}), encoding="utf8")
+    raw["homeworkEncPath"] = str(enc_path)
     spec.write_text(json.dumps(raw), encoding="utf8")
     proc = subprocess.Popen(
         [sys.executable, str(WORKER), "--spec", str(spec), "--upstream-dir", str(upstream)],
@@ -259,11 +262,113 @@ def case_homework_real_main_signature() -> bool:
     return ok
 
 
+def case_homework_seed_enc() -> bool:
+    upstream = SANDBOX / "fake-homework-seed-upstream"
+    upstream.mkdir(parents=True, exist_ok=True)
+    (upstream / "main.py").write_text("", encoding="utf8")
+    (upstream / "config_template.ini").write_text("[common]\n", encoding="utf8")
+    (upstream / "do_homework.py").write_text(
+        "import json\n"
+        "from argparse import Namespace\n"
+        "def parse_args(argv):\n"
+        "    return Namespace(raw=list(argv))\n"
+        "def get_cached_enc(course_id, uid=''):\n"
+        "    return None\n"
+        "def cache_enc(course_id, enc, uid=''):\n"
+        "    print(json.dumps({'cached': [course_id, enc, uid]}))\n"
+        "def main(args=None, credentials=None):\n"
+        "    values = args.raw if args else []\n"
+        "    course = values[values.index('--course') + 1]\n"
+        "    enc = get_cached_enc(course, 'uid-9')\n"
+        "    print(json.dumps({'args': values, 'course': course, 'enc': enc}))\n",
+        encoding="utf8",
+    )
+    enc_path = SANDBOX / "enc-seed" / "account" / ".homework_enc.json"
+    if enc_path.exists():
+        enc_path.unlink()
+    seed = ("https://mooc1.chaoxing.com/mooc-ans/mooc2/work/dowork"
+            "?courseId=course-a&enc=0123456789abcdef0123456789abcdef&workId=1")
+    options = {"taskType": "HOMEWORK", "homeworkLinks": [], "homeworkSeed": seed,
+               "submitHomework": True, "courseList": ["course-a"]}
+    spec = make_spec("check-homework-seed", options=options)
+    raw = json.loads(spec.read_text(encoding="utf8"))
+    raw["homeworkEncPath"] = str(enc_path)
+    spec.write_text(json.dumps(raw), encoding="utf8")
+    proc = subprocess.Popen(
+        [sys.executable, str(WORKER), "--spec", str(spec), "--upstream-dir", str(upstream)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+    )
+    code = proc.wait(timeout=30)
+    messages = [event.get("msg", "") for event in read_events(spec) if event["type"] == "log"]
+    evidence = any('"enc": "0123456789abcdef0123456789abcdef"' in msg
+                   and '"--seed"' in msg for msg in messages)
+    ok = code == 0 and evidence
+    print(f"[{'PASS' if ok else 'FAIL'}] HOMEWORK 种子链接 enc 自动缓存 exit={code}")
+    if not ok:
+        print(messages[-5:])
+    return ok
+
+
+def case_homework_missing_enc() -> bool:
+    upstream = SANDBOX / "fake-homework-seed-upstream"
+    options = {"taskType": "HOMEWORK", "homeworkLinks": [], "submitHomework": True,
+               "courseList": ["course-missing"]}
+    spec = make_spec("check-homework-missing-enc", options=options)
+    proc = subprocess.Popen(
+        [sys.executable, str(WORKER), "--spec", str(spec), "--upstream-dir", str(upstream)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+    )
+    code = proc.wait(timeout=30)
+    events = read_events(spec)
+    last = events[-1] if events else {}
+    error = str(last.get("error") or "")
+    ok = code == 1 and last.get("type") == "job.failed" and "缺少课程 enc 缓存" in error and "course-missing" in error
+    print(f"[{'PASS' if ok else 'FAIL'}] HOMEWORK 缺少 enc 明确报错 exit={code}")
+    return ok
+
+
+def case_systemexit_detail() -> bool:
+    upstream = SANDBOX / "fake-homework-exit-upstream"
+    upstream.mkdir(parents=True, exist_ok=True)
+    (upstream / "main.py").write_text("", encoding="utf8")
+    (upstream / "config_template.ini").write_text("[common]\n", encoding="utf8")
+    (upstream / "do_homework.py").write_text(
+        "import sys\n"
+        "from argparse import Namespace\n"
+        "def parse_args(argv):\n"
+        "    return Namespace(raw=list(argv))\n"
+        "def main(args=None, credentials=None):\n"
+        "    print('登录失败：测试原因')\n"
+        "    sys.exit(1)\n",
+        encoding="utf8",
+    )
+    options = {"taskType": "HOMEWORK", "homeworkLinks": ["https://example.test/work/9"],
+               "submitHomework": False, "courseList": []}
+    spec = make_spec("check-homework-exit-detail", options=options)
+    proc = subprocess.Popen(
+        [sys.executable, str(WORKER), "--spec", str(spec), "--upstream-dir", str(upstream)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+    )
+    code = proc.wait(timeout=30)
+    events = read_events(spec)
+    last = events[-1] if events else {}
+    error = str(last.get("error") or "")
+    ok = code == 1 and last.get("type") == "job.failed" and "SystemExit(1)" in error and "登录失败：测试原因" in error
+    print(f"[{'PASS' if ok else 'FAIL'}] HOMEWORK SystemExit 附带真实原因 exit={code}")
+    if not ok:
+        print(error[-500:])
+    return ok
+
+
 def main() -> int:
     SANDBOX.mkdir(parents=True, exist_ok=True)
     results = [case_normal(), case_streamed_logs(), case_stderr_progress(), case_no_stdin_hang(),
                case_kill(), case_homework_route(), case_homework_auto_route(),
-               case_config_submit_default(), case_homework_real_main_signature()]
+               case_config_submit_default(), case_homework_real_main_signature(),
+               case_homework_seed_enc(), case_homework_missing_enc(), case_systemexit_detail()]
     passed = sum(1 for r in results if r)
     print(f"\n{passed}/{len(results)} 通过")
     return 0 if passed == len(results) else 1
