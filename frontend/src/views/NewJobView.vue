@@ -33,6 +33,9 @@ const chapterJobs = ref<number | ''>(4)
 const notopenAction = ref<'retry' | 'continue'>('retry')
 const taskType = ref<'COURSE' | 'HOMEWORK'>('COURSE')
 const submitHomework = ref(true)
+const homeworkMode = ref<'auto' | 'links'>('auto')
+const homeworkSeed = ref('')
+const homeworkLinksText = ref('')
 
 const submitting = ref(false)
 /** 提交失败的原因。后端的 message 就是能直接显示的中文，这里只补一个机器码方便排查。 */
@@ -67,11 +70,27 @@ watch(speedLocked, (locked) => {
  * 课程 ID 允许逗号、中文逗号、顿号、空格、换行混着粘：
  * 用户通常是从表格或聊天记录里复制一串，指望他手动改成统一分隔符不现实。
  */
-const canSubmit = computed(() =>
-  pickedAccounts.value.length > 0
-    && pickedAccounts.value.every((id) => (selectedCourses.value[id]?.length ?? 0) > 0)
-    && (taskType.value === 'HOMEWORK' || chapterJobsValid.value),
+const homeworkLinks = computed(() =>
+  Array.from(new Set(homeworkLinksText.value.split(/[\s,，]+/).map((item) => item.trim()).filter(Boolean))),
 )
+const isHttpLink = (value: string) => /^https?:\/\//i.test(value)
+const homeworkLinksValid = computed(() =>
+  homeworkMode.value !== 'links' || (homeworkLinks.value.length > 0 && homeworkLinks.value.every(isHttpLink)),
+)
+const homeworkSeedValid = computed(() =>
+  taskType.value !== 'HOMEWORK' || homeworkMode.value !== 'auto'
+    || !homeworkSeed.value.trim() || isHttpLink(homeworkSeed.value.trim()),
+)
+const canSubmit = computed(() => {
+  if (pickedAccounts.value.length === 0) return false
+  if (taskType.value === 'COURSE') {
+    return pickedAccounts.value.every((id) => (selectedCourses.value[id]?.length ?? 0) > 0)
+      && chapterJobsValid.value
+  }
+  if (!homeworkLinksValid.value || !homeworkSeedValid.value) return false
+  if (homeworkMode.value === 'links') return true
+  return pickedAccounts.value.every((id) => (selectedCourses.value[id]?.length ?? 0) > 0)
+})
 
 /** 手机号打码：截图或投屏时不该把完整登录名带出去。 */
 function maskUsername(username: string): string {
@@ -127,15 +146,18 @@ async function submit() {
     const created = []
     for (const accountId of pickedAccounts.value) {
       try {
+        const homework = taskType.value === 'HOMEWORK'
+        const linksMode = homework && homeworkMode.value === 'links'
         created.push(...await jobsApi.create({
           accountIds: [accountId],
-          courseList: selectedCourses.value[accountId],
+          courseList: linksMode ? [] : (selectedCourses.value[accountId] ?? []),
           chapterJobs: typeof chapterJobs.value === 'number' ? chapterJobs.value : undefined,
           speed: Number(speed.value),
           notopenAction: notopenAction.value,
           taskType: taskType.value,
-          homeworkLinks: undefined,
-          submitHomework: taskType.value === 'HOMEWORK' ? submitHomework.value : undefined,
+          homeworkLinks: linksMode ? homeworkLinks.value : undefined,
+          homeworkSeed: homework && homeworkMode.value === 'auto' ? (homeworkSeed.value.trim() || undefined) : undefined,
+          submitHomework: homework ? submitHomework.value : undefined,
         }))
       } catch (error) {
         if (created.length > 0) {
@@ -231,16 +253,54 @@ onMounted(loadAccounts)
         <button type="button" class="btn btn-sm" :class="taskType === 'COURSE' ? 'btn-primary' : 'btn-ghost'" @click="taskType = 'COURSE'">课程进度</button>
         <button type="button" class="btn btn-sm" :class="taskType === 'HOMEWORK' ? 'btn-primary' : 'btn-ghost'" @click="taskType = 'HOMEWORK'">作业处理</button>
       </div>
-      <div v-if="taskType === 'HOMEWORK'" class="mt-4 space-y-3">
-        <label class="block">
+      <div v-if="taskType === 'HOMEWORK'" class="mt-4 space-y-4">
+        <div>
           <span class="mb-2 block text-xs font-medium text-base-content/70">作业范围</span>
-          <span class="text-sm text-base-content/70">自动查找所选课程中未交或待重做的作业</span>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" class="btn btn-sm" :class="homeworkMode === 'auto' ? 'btn-primary' : 'btn-ghost'" @click="homeworkMode = 'auto'">自动查找所选课程</button>
+            <button type="button" class="btn btn-sm" :class="homeworkMode === 'links' ? 'btn-primary' : 'btn-ghost'" @click="homeworkMode = 'links'">处理指定作业链接</button>
+          </div>
+        </div>
+
+        <template v-if="homeworkMode === 'auto'">
+          <label class="block">
+            <span class="mb-2 block text-xs font-medium text-base-content/70">种子作业链接（可选，首次使用建议填写）</span>
+            <textarea
+              v-model="homeworkSeed"
+              rows="2"
+              class="textarea textarea-bordered w-full font-mono text-xs"
+              :class="homeworkSeedValid ? '' : 'textarea-error'"
+              placeholder="https://mooc1.chaoxing.com/mooc-ans/mooc2/work/dowork?courseId=...&enc=...&workId=..."
+            />
+            <span v-if="homeworkSeedValid" class="mt-1 block text-xs leading-relaxed text-base-content/50">
+              从所选课程里点开任意一份作业，复制浏览器地址栏链接。链接里带 enc 时会直接缓存给整门课程；没有 enc 时首次需勾选「确认后实际提交作业」获取。已有缓存后留空即可。
+            </span>
+            <span v-else class="mt-1 block text-xs text-error">种子作业链接必须以 http:// 或 https:// 开头</span>
+          </label>
+          <p class="text-xs leading-relaxed text-base-content/50">
+            自动查找所选课程中未交或待重做的作业。首次使用且没有 enc 缓存又没填种子链接时，任务会直接提示缺少缓存，不会空跑。
+          </p>
+        </template>
+
+        <label v-else class="block">
+          <span class="mb-2 block text-xs font-medium text-base-content/70">作业链接（至少一条，每行一条）</span>
+          <textarea
+            v-model="homeworkLinksText"
+            rows="3"
+            class="textarea textarea-bordered w-full font-mono text-xs"
+            :class="homeworkLinksValid ? '' : 'textarea-error'"
+            placeholder="https://mooc1.chaoxing.com/mooc-ans/mooc2/work/dowork?courseId=...&enc=...&workId=..."
+          />
+          <span v-if="homeworkLinksValid" class="mt-1 block text-xs leading-relaxed text-base-content/50">
+            只处理上面列出的作业，不需要选课。第一次实际提交成功后会自动缓存 enc，之后就能改用「自动查找所选课程」。
+          </span>
+          <span v-else class="mt-1 block text-xs text-error">至少填一条以 http:// 或 https:// 开头的作业链接</span>
         </label>
+
         <label class="flex cursor-pointer items-center gap-2 text-sm">
           <input v-model="submitHomework" type="checkbox" class="checkbox checkbox-primary checkbox-sm" />
           确认后实际提交作业
         </label>
-        <p class="text-xs text-base-content/50">自动查找依赖该账号课程的 enc 缓存。首次使用且没有缓存时，任务日志会说明需要初始化 enc。</p>
       </div>
     </section>
 
@@ -248,7 +308,7 @@ onMounted(loadAccounts)
     <section class="rounded-2xl border border-base-300 bg-base-100 p-5">
       <div class="flex flex-wrap items-baseline justify-between gap-2">
         <h3 class="text-sm font-medium text-base-content">② 学哪些课程</h3>
-        <span class="text-xs text-base-content/40">课程列表按所选账号分别读取</span>
+        <span class="text-xs text-base-content/40">课程列表按所选账号分别读取{{ taskType === 'HOMEWORK' && homeworkMode === 'links' ? '（指定链接模式可不选课）' : '' }}</span>
       </div>
       <p v-if="pickedAccounts.length === 0" class="mt-4 text-sm text-base-content/50">先选择账号以读取它的课程。</p>
       <div v-for="accountId in pickedAccounts" :key="accountId" class="mt-4 rounded-xl border border-base-300 p-4">

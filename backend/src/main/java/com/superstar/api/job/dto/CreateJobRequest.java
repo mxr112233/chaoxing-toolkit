@@ -34,6 +34,8 @@ public record CreateJobRequest(
         String notopenAction,
         String taskType,
         List<String> homeworkLinks,
+        // 自动作业模式的种子链接：链接里带 courseId/enc 时可直接缓存 enc，缺 enc 时用于首次取 enc。
+        String homeworkSeed,
         Boolean submitHomework
 ) {
 }

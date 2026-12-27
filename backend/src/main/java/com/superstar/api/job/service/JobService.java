@@ -83,6 +83,15 @@ public class JobService {
         List<String> courses = normaliseCourses(request.courseList());
         List<String> homeworkLinks = taskType.equals("HOMEWORK")
                 ? normaliseHomeworkLinks(request.homeworkLinks()) : List.of();
+        String homeworkSeed = taskType.equals("HOMEWORK")
+                ? normaliseOptionalLink(request.homeworkSeed(), "种子作业链接") : "";
+        if (taskType.equals("COURSE") && courses.isEmpty()) {
+            throw ApiException.badRequest("NO_COURSE", "至少要选一门课");
+        }
+        if (taskType.equals("HOMEWORK") && courses.isEmpty() && homeworkLinks.isEmpty()) {
+            throw ApiException.badRequest("NO_HOMEWORK_SCOPE",
+                    "作业任务要自动查找课程时至少选一门课，或者填写至少一条作业链接");
+        }
         int chapterJobs = Optional.ofNullable(request.chapterJobs())
                 .orElseGet(() -> settings.number("defaultChapterJobs", 4));
         double speed = Optional.ofNullable(request.speed())
@@ -97,7 +106,7 @@ public class JobService {
         List<Account> targets = accountIds.stream().map(this::requireUsableAccount).toList();
 
         String optionsJson = writeOptions(chapterJobs, speed, notopenAction, taskType,
-                homeworkLinks, Boolean.TRUE.equals(request.submitHomework()));
+                homeworkLinks, homeworkSeed, Boolean.TRUE.equals(request.submitHomework()));
         Instant now = Instant.now();
         List<JobView> created = new ArrayList<>();
         for (Account account : targets) {
@@ -211,12 +220,8 @@ public class JobService {
     }
 
     private List<String> normaliseCourses(List<String> raw) {
-        List<String> courses = raw == null ? List.of()
+        return raw == null ? List.of()
                 : raw.stream().map(String::trim).filter(text -> !text.isEmpty()).distinct().toList();
-        if (courses.isEmpty()) {
-            throw ApiException.badRequest("NO_COURSE", "至少要选一门课");
-        }
-        return courses;
     }
 
     private double parseSpeed(String raw) {
@@ -228,11 +233,13 @@ public class JobService {
     }
 
     private String writeOptions(int chapterJobs, double speed, String notopenAction,
-                                String taskType, List<String> homeworkLinks, boolean submitHomework) {
+                                String taskType, List<String> homeworkLinks, String homeworkSeed,
+                                boolean submitHomework) {
         ObjectNode options = mapper.createObjectNode();
         options.put("taskType", taskType);
         options.put("submitHomework", submitHomework);
         options.set("homeworkLinks", mapper.valueToTree(homeworkLinks));
+        options.put("homeworkSeed", homeworkSeed);
         options.put("chapterJobs", chapterJobs);
         options.put("speed", speed);
         options.put("notopenAction", notopenAction);
@@ -246,6 +253,14 @@ public class JobService {
             throw ApiException.badRequest("INVALID_HOMEWORK_LINK", "作业链接必须以 http:// 或 https:// 开头");
         }
         return links;
+    }
+
+    private String normaliseOptionalLink(String raw, String label) {
+        String link = raw == null ? "" : raw.trim();
+        if (!link.isEmpty() && !(link.startsWith("https://") || link.startsWith("http://"))) {
+            throw ApiException.badRequest("INVALID_HOMEWORK_LINK", label + "必须以 http:// 或 https:// 开头");
+        }
+        return link;
     }
 
     private String newJobId() {
